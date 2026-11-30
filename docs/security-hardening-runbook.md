@@ -64,4 +64,4 @@ Do not run the insert for an unverified email or when an active administrator al
 
 ## Environment file
 
-The tracked `.env` file was removed and environment patterns were added to `.gitignore`. The removal does not erase the file from prior Git history. The previously reviewed file contained public Supabase client configuration rather than a detected service-role key; nevertheless, inspect repository history and rotate any credential if a real secret is ever found.
+The root `.env` must stay committed. It holds only public client settings (backend URL, publishable key, project id), which are shipped to every browser anyway, and the app build reads them from committed code. Removing it from version control blanks the app with "Missing Supabase environment variable(s)". Private keys (service role, database password, API secrets) never go in `.env`; they live in server secrets.

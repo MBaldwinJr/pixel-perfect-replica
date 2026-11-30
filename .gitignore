@@ -1,5 +1,5 @@
-# Environment files (keep only the template in version control)
-.env
+# Environment files: the root .env holds only public backend client settings and must stay
+# committed, because the app is built from committed code. Never put private keys in it.
 .env.*
 !.env.example
 

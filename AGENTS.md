@@ -22,3 +22,4 @@
 - Future money columns use NUMERIC, never FLOAT. Why: exact fiscal arithmetic.
 - Planned modules are listed in `src/domain/modules.ts` with status `em_desenvolvimento` and render a single placeholder page with no fake actions. Why: no simulated functionality.
 - RLS regression test lives in `supabase/tests/rls_isolation.sql` (self-rolling-back); rerun after policy changes. Why: proves isolation.
+- Root `.env` stays committed and holds only public client config; private keys go to server secrets. Why: builds read VITE_* from committed code, and ignoring `.env` blanks the app.
