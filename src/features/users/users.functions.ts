@@ -11,7 +11,7 @@ async function assertCompanyAdmin(
   supabase: SupabaseClient<Database>,
   companyId: string,
 ): Promise<void> {
-  const { data, error } = await supabase.rpc("can_provision_company_member", {
+  const { data, error } = await supabase.rpc("can_provision_company_member_v2", {
     _company_id: companyId,
   });
   if (error)
@@ -43,8 +43,8 @@ export const createCompanyUser = createServerFn({ method: "POST" })
       password: data.password,
       email_confirm: true,
       user_metadata: { full_name: data.fullName },
-      // Trusted Admin API metadata is consumed by the auth.users trigger in the
-      // same transaction as Auth creation. User-editable metadata grants no roles.
+      // Trusted Admin API metadata is consumed by the deferred auth.users
+      // INSERT trigger at commit, after GoTrue has persisted app_metadata. User-editable metadata grants no roles.
       app_metadata: {
         peixoto_provisioning: {
           company_id: data.companyId,

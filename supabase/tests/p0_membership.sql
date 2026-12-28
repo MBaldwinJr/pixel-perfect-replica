@@ -34,22 +34,41 @@ insert into public.user_roles(company_id,user_id,role,active) values
  ('b0000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002','comercial',true);
 insert into results select 'signup metadata cannot grant role', not exists(select 1 from public.user_roles where user_id='10000000-0000-4000-8000-000000000005');
 
-insert into auth.users(id,email,raw_app_meta_data) values
- ('10000000-0000-4000-8000-000000000006','p0-created@test.local',
-  '{"peixoto_provisioning":{"company_id":"a0000000-0000-4000-8000-000000000001","actor_id":"10000000-0000-4000-8000-000000000001","roles":["fiscal","compras"]}}');
+-- Reproduce GoTrue Admin API order: insert first, metadata update later.
+insert into auth.users(id,email) values
+ ('10000000-0000-4000-8000-000000000006','p0-created@test.local');
+update auth.users set raw_app_meta_data =
+ '{"peixoto_provisioning":{"company_id":"a0000000-0000-4000-8000-000000000001","actor_id":"10000000-0000-4000-8000-000000000001","roles":["fiscal","compras"]}}'
+ where id='10000000-0000-4000-8000-000000000006';
+insert into results select 'no roles before deferred constraint fires', not exists(select 1 from public.user_roles where user_id='10000000-0000-4000-8000-000000000006');
+set constraints auth.trg_auth_user_provision_at_commit immediate;
 insert into results select 'trusted provisioning creates profile and all roles', exists(select 1 from public.profiles where id='10000000-0000-4000-8000-000000000006')
   and (select count(*) from public.user_roles where user_id='10000000-0000-4000-8000-000000000006' and active)=2;
 insert into results select 'provisioning audit records initiating admin', exists(select 1 from public.audit_logs where action='provision_user' and user_id='10000000-0000-4000-8000-000000000001' and entity_id='10000000-0000-4000-8000-000000000006');
 
 select pg_temp.expect_state('provisioning rejects wrong-tenant actor', $q$
- insert into auth.users(id,email,raw_app_meta_data) values
- ('10000000-0000-4000-8000-000000000007','p0-denied@test.local',
-  '{"peixoto_provisioning":{"company_id":"a0000000-0000-4000-8000-000000000001","actor_id":"10000000-0000-4000-8000-000000000003","roles":["admin"]}}')
+ do $test$
+ begin
+   set constraints auth.trg_auth_user_provision_at_commit deferred;
+   insert into auth.users(id,email) values
+     ('10000000-0000-4000-8000-000000000007','p0-denied@test.local');
+   update auth.users set raw_app_meta_data =
+     '{"peixoto_provisioning":{"company_id":"a0000000-0000-4000-8000-000000000001","actor_id":"10000000-0000-4000-8000-000000000003","roles":["admin"]}}'
+     where id='10000000-0000-4000-8000-000000000007';
+   set constraints auth.trg_auth_user_provision_at_commit immediate;
+ end $test$
 $q$, '42501');
 insert into results select 'failed provisioning leaves no auth user/profile/role',
  not exists(select 1 from auth.users where id='10000000-0000-4000-8000-000000000007')
  and not exists(select 1 from public.profiles where id='10000000-0000-4000-8000-000000000007')
  and not exists(select 1 from public.user_roles where user_id='10000000-0000-4000-8000-000000000007');
+
+-- Auth metadata updates after account creation must not provision roles.
+update auth.users set raw_app_meta_data =
+ '{"peixoto_provisioning":{"company_id":"a0000000-0000-4000-8000-000000000001","actor_id":"10000000-0000-4000-8000-000000000001","roles":["admin"]}}'
+ where id='10000000-0000-4000-8000-000000000005';
+insert into results select 'metadata update on existing user grants no roles', not exists(select 1 from public.user_roles where user_id='10000000-0000-4000-8000-000000000005');
+insert into results select 'signup metadata still cannot grant role after deferred trigger', not exists(select 1 from public.audit_logs where action='provision_user' and entity_id='10000000-0000-4000-8000-000000000005');
 
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}',true);

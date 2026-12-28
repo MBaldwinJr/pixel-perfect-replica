@@ -260,6 +260,7 @@ export type Database = {
     };
     Functions: {
       can_provision_company_member: { Args: { _company_id: string }; Returns: boolean };
+      can_provision_company_member_v2: { Args: { _company_id: string }; Returns: boolean };
       replace_company_member_roles: {
         Args: {
           _company_id: string;

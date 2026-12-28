@@ -43,6 +43,13 @@
       "when": 1798456935939,
       "tag": "0006_atomic_membership_and_provisioning",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798460593353,
+      "tag": "0007_gotrue_deferred_provisioning",
+      "breakpoints": true
     }
   ]
 }
