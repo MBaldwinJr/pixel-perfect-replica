@@ -37,10 +37,14 @@ export function CreateUserDialog({ companyId }: { readonly companyId: string }) 
 
   const submit = form.handleSubmit(async (values) => {
     if (roles.length === 0) return;
-    await create.mutateAsync({ ...values, roles });
-    form.reset();
-    setRoles([]);
-    setOpen(false);
+    try {
+      await create.mutateAsync({ ...values, roles });
+      form.reset();
+      setRoles([]);
+      setOpen(false);
+    } catch {
+      // The mutation hook reports the error; preserve input for correction.
+    }
   });
 
   const err = form.formState.errors;

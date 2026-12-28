@@ -81,3 +81,7 @@ Before any merge or production deployment:
 5. Prepare an approved release window with application and database versions coordinated. Do not roll back by dropping data or blindly reversing authorization grants. If the migration fails, stop rollout, keep the previous application available where compatible, and use a reviewed corrective migration or tested backup restoration.
 
 No hosted project, migration, deployment, branch protection setting, or Lovable editor action is authorized by the P0 implementation itself.
+
+## Browser and SMTP validation (isolated CI)
+
+The real-services job also builds the app for a local Node server, launches Chromium with an explicit loopback-origin allowlist (only local application, Auth and REST origins are allowed), verifies the public bundle has no service signing credential, and exercises synthetic users in two companies through the actual UI. Playwright is pinned and installed into a temporary runner directory instead of changing runtime dependencies. The Mailpit SMTP listener is local-only and has no configured relay: it captures recovery and invitation mail without contacting real recipients. Recovery is exercised through the actual UI; the invitation is tested at the Auth API level, because the current app uses provisional passwords rather than an invitation UI. Successful runs upload synthetic desktop/mobile screenshots for review. Hosted provider DNS, SMTP credentials, delivery and migration history remain separate release gates.

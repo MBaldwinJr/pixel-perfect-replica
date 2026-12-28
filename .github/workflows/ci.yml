@@ -99,9 +99,9 @@ jobs:
         run: node supabase/tests/run-disposable-db.mjs
 
   auth-api:
-    name: Disposable real Supabase Auth and PostgREST integration
+    name: Disposable Auth, PostgREST, browser and SMTP integration
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -140,6 +140,12 @@ jobs:
         run: npm ci --no-audit --no-fund --no-progress
       - name: Initialize disposable database roles
         run: node supabase/tests/prepare-auth-db.mjs init
+      - name: Start local SMTP capture (no relay)
+        run: |
+          docker run --detach --name pti-test-mail --network host \
+            -e MP_SMTP_BIND_ADDR=127.0.0.1:1025 -e MP_UI_BIND_ADDR=127.0.0.1:8025 \
+            -e MP_DISABLE_VERSION_CHECK=true axllent/mailpit:v1.35.1
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 2 http://127.0.0.1:8025/api/v1/messages
       - name: Start real Supabase Auth
         run: |
           jwt_secret="$(openssl rand -hex 32)"
@@ -148,7 +154,11 @@ jobs:
           docker run --detach --name pti-test-auth --network host \
             -e GOTRUE_API_HOST=127.0.0.1 -e GOTRUE_API_PORT=9999 \
             -e API_EXTERNAL_URL=http://127.0.0.1:9999 \
-            -e GOTRUE_SITE_URL=http://127.0.0.1:54321 \
+            -e GOTRUE_SITE_URL=http://127.0.0.1:4173 \
+            -e GOTRUE_URI_ALLOW_LIST=http://127.0.0.1:4173/reset-password \
+            -e GOTRUE_SMTP_HOST=127.0.0.1 -e GOTRUE_SMTP_PORT=1025 \
+            -e GOTRUE_SMTP_ADMIN_EMAIL=security@example.test -e GOTRUE_SMTP_SENDER_NAME=Peixoto-CI \
+            -e GOTRUE_MAILER_URLPATHS_RECOVERY=/verify -e GOTRUE_MAILER_URLPATHS_INVITE=/verify \
             -e GOTRUE_DB_DRIVER=postgres \
             -e GOTRUE_DB_DATABASE_URL=postgres://supabase_auth_admin:ci-only-local-test@127.0.0.1:5432/peixoto_auth_test?sslmode=disable \
             -e GOTRUE_DB_NAMESPACE=auth \
@@ -173,10 +183,24 @@ jobs:
           curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 2 http://127.0.0.1:3001/ready
       - name: Test actual Auth and REST APIs using Supabase JS
         run: node supabase/tests/auth-api.test.mjs
+      - name: Install pinned browser test tool
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pti-playwright" --no-audit --no-fund --no-progress playwright@1.62.1
+          echo "PLAYWRIGHT_PREFIX=$RUNNER_TEMP/pti-playwright" >> "$GITHUB_ENV"
+          node "$RUNNER_TEMP/pti-playwright/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Run real compiled application in Chromium against disposable services
+        run: node supabase/tests/run-browser-e2e.mjs
+      - name: Upload synthetic visual evidence
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: peixoto-p0-browser-screenshots
+          path: e2e-screenshots/*.png
+          retention-days: 7
       - name: Diagnose failure without printing tokens
         if: failure()
         run: |
-          docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' pti-test-auth pti-test-rest || true
+          docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' pti-test-auth pti-test-rest pti-test-mail || true
       - name: Remove disposable Auth and REST containers
         if: always()
-        run: docker rm -f pti-test-auth pti-test-rest || true
+        run: docker rm -f pti-test-auth pti-test-rest pti-test-mail || true

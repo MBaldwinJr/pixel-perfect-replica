@@ -1,0 +1,493 @@
+// Real browser + real Auth, REST and SMTP, strictly within an ephemeral CI runner.
+// This is deliberately a Node script, not a Vitest/JSDOM test.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHmac, randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir } from "node:fs/promises";
+import { createServer, request } from "node:http";
+import { createRequire } from "node:module";
+import { resolve, join } from "node:path";
+import { createClient } from "@supabase/supabase-js";
+import postgres from "postgres";
+
+assert.equal(process.env.CI, "true");
+assert.equal(process.env.PGHOST, "127.0.0.1");
+assert.equal(process.env.PGDATABASE, "peixoto_auth_test");
+assert.ok(process.env.PGPASSWORD && process.env.AUTH_TEST_JWT_SECRET?.length >= 32);
+assert.ok(process.env.PLAYWRIGHT_PREFIX);
+const require = createRequire(join(process.env.PLAYWRIGHT_PREFIX, "package.json"));
+const { chromium } = require("playwright");
+const app = "http://127.0.0.1:4173";
+const api = "http://127.0.0.1:54321";
+const auth = "http://127.0.0.1:9999";
+const mail = "http://127.0.0.1:8025";
+const resultsDir = resolve("e2e-screenshots");
+const secret = process.env.AUTH_TEST_JWT_SECRET;
+const password = "Only-Fictional-Runner-2026!";
+const newPassword = "Only-Fictional-Recovery-2026!";
+const invitedPassword = "Only-Fictional-Invite-2026!";
+const db = postgres({
+  host: "127.0.0.1",
+  port: Number(process.env.PGPORT ?? 5432),
+  database: "peixoto_auth_test",
+  user: "postgres",
+  password: process.env.PGPASSWORD,
+  ssl: false,
+  max: 1,
+});
+
+function jwt(role) {
+  const encode = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+  const input =
+    encode({ alg: "HS256", typ: "JWT" }) +
+    "." +
+    encode({ role, iss: "supabase", exp: Math.floor(Date.now() / 1000) + 3600 });
+  return input + "." + createHmac("sha256", secret).update(input).digest("base64url");
+}
+const anonKey = jwt("anon");
+const serviceKey = jwt("service_role");
+function pass(label) {
+  console.log("PASS browser E2E: " + label);
+}
+function ok(result, label) {
+  assert.equal(result.error, null, label + ": unexpected error " + (result.error?.code ?? ""));
+  return result.data;
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function poll(description, condition, timeout = 30_000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const result = await condition();
+    if (result) return result;
+    await sleep(200);
+  }
+  throw new Error("Timed out: " + description);
+}
+
+// Fixed-target API proxy. No mocked responses and no remote network targets.
+const proxy = createServer((req, res) => {
+  const url = new URL(req.url, api);
+  if (url.origin !== api) {
+    res.writeHead(403).end();
+    return;
+  }
+  const prefix = url.pathname.startsWith("/auth/v1/")
+    ? "/auth/v1"
+    : url.pathname.startsWith("/rest/v1/")
+      ? "/rest/v1"
+      : null;
+  if (!prefix) {
+    res.writeHead(404).end();
+    return;
+  }
+  const port = prefix === "/auth/v1" ? 9999 : 3000;
+  const upstream = request(
+    {
+      hostname: "127.0.0.1",
+      port,
+      path: url.pathname.slice(prefix.length) + url.search,
+      method: req.method,
+      headers: { ...req.headers, host: "127.0.0.1:" + port },
+    },
+    (incoming) => {
+      res.writeHead(incoming.statusCode ?? 502, incoming.headers);
+      incoming.pipe(res);
+    },
+  );
+  upstream.on("error", () => {
+    if (!res.headersSent) res.writeHead(502);
+    res.end();
+  });
+  req.pipe(upstream);
+});
+
+const service = createClient(api, serviceKey, {
+  auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+});
+const newEmail = (label) => label + "-" + randomUUID() + "@example.test";
+async function createFixture(email, name) {
+  return ok(
+    await service.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: { full_name: name },
+    }),
+    "fixture account",
+  ).user.id;
+}
+function cnpj(base) {
+  function digit(s) {
+    const weights =
+      s.length === 12
+        ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+        : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    const rest = [...s].reduce((sum, n, i) => sum + Number(n) * weights[i], 0) % 11;
+    return rest < 2 ? "0" : String(11 - rest);
+  }
+  const first = base + digit(base);
+  return first + digit(first);
+}
+function buildApplication(env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("npm", ["run", "build"], {
+      env,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    child.on("error", reject);
+    child.on("exit", (code) =>
+      code === 0 ? resolve() : reject(new Error("Build failed: " + code)),
+    );
+  });
+}
+async function assertPublicBundleSafe(path) {
+  for (const entry of await readdir(path, { withFileTypes: true })) {
+    const file = join(path, entry.name);
+    if (entry.isDirectory()) await assertPublicBundleSafe(file);
+    else if (/\.(js|mjs|html|json|map|css)$/.test(entry.name)) {
+      const content = await readFile(file, "utf8");
+      assert.ok(
+        !content.includes(serviceKey),
+        "A service credential was embedded in a public asset.",
+      );
+      // The production backend ref is intentionally not emitted in runner assets.
+      assert.ok(!content.includes("armlspoysofawgxdwjqc.supabase.co"), "Hosted API in test build.");
+    }
+  }
+}
+
+let browser;
+let server;
+let serverExitCode;
+const browserErrors = [];
+async function context(viewport = { width: 1440, height: 900 }) {
+  const c = await browser.newContext({ viewport, serviceWorkers: "block" });
+  await c.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if ([app, api, auth].includes(url.origin)) return route.continue();
+    return route.abort();
+  });
+  const page = await c.newPage();
+  page.on("pageerror", () => browserErrors.push("Uncaught browser error"));
+  page.setDefaultTimeout(30_000);
+  return { c, page };
+}
+const visible = (locator) => locator.waitFor({ state: "visible" });
+const hidden = (locator) => locator.waitFor({ state: "hidden" });
+const heading = (p, name) => p.getByRole("heading", { name, exact: true });
+const button = (p, name) => p.getByRole("button", { name, exact: true });
+const tab = (p, name) => p.getByRole("tab", { name, exact: true });
+const row = (p, email) => p.getByRole("row").filter({ hasText: email });
+async function login(page, email, pwd = password) {
+  await page.goto(app + "/auth");
+  await page.getByLabel("E-mail", { exact: true }).fill(email);
+  await page.getByLabel("Senha", { exact: true }).fill(pwd);
+  await button(page, "Entrar").click();
+  await page.waitForURL("**/dashboard");
+}
+async function settings(page, selectedTab = "Empresa") {
+  await page.getByRole("link", { name: "Configurações", exact: true }).click();
+  await visible(heading(page, "Configurações"));
+  await tab(page, selectedTab).click();
+}
+async function setActive(page, email, active) {
+  const user = row(page, email);
+  await button(user, active ? "Reativar" : "Desativar").click();
+  await button(page.getByRole("alertdialog"), "Confirmar").click();
+  await visible(user.getByText(active ? "Ativo" : "Inativo", { exact: true }));
+}
+async function newUserForm(page, email) {
+  await button(page, "Novo usuário").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Nome completo").fill("Colaborador fictício");
+  await dialog.getByLabel("E-mail", { exact: true }).fill(email);
+  await dialog.getByLabel("Senha provisória").fill(password);
+  await dialog.locator("#nu-compras").click();
+  await button(dialog, "Criar usuário").click();
+  return dialog;
+}
+async function mailLink(recipient, type) {
+  return poll("local SMTP receipt (" + type + ")", async () => {
+    const list = await fetch(mail + "/api/v1/messages");
+    if (!list.ok) return false;
+    const data = await list.json();
+    const match = data.messages?.find((item) =>
+      item.To?.some((addr) => addr.Address === recipient),
+    );
+    if (!match) return false;
+    const res = await fetch(mail + "/api/v1/message/" + encodeURIComponent(match.ID));
+    if (!res.ok) return false;
+    const message = await res.json();
+    // Extract only the expected local confirmation URL; never log email contents.
+    const hrefs = [...(message.HTML ?? "").matchAll(/href=["']([^"']+)["']/g)].map((m) =>
+      m[1].replaceAll("&amp;", "&"),
+    );
+    const link = hrefs
+      .map((s) => {
+        try {
+          return new URL(s);
+        } catch {
+          return null;
+        }
+      })
+      .find(
+        (u) =>
+          u &&
+          [auth, api].includes(u.origin) &&
+          ["/verify", "/auth/v1/verify"].includes(u.pathname) &&
+          u.searchParams.get("type") === type &&
+          u.searchParams.get("redirect_to") === app + "/reset-password",
+      );
+    return link?.href ?? false;
+  });
+}
+async function assertNoOverflow(page) {
+  const size = await page.evaluate(() => ({
+    width: document.documentElement.clientWidth,
+    scroll: document.documentElement.scrollWidth,
+  }));
+  assert.ok(size.scroll <= size.width + 1, "Unexpected horizontal page overflow.");
+}
+
+try {
+  await mkdir(resultsDir, { recursive: true });
+  await new Promise((resolve, reject) => {
+    proxy.once("error", reject);
+    proxy.listen(54321, "127.0.0.1", resolve);
+  });
+  const env = {
+    ...process.env,
+    NITRO_PRESET: "node-server",
+    VITE_SUPABASE_URL: api,
+    VITE_SUPABASE_PUBLISHABLE_KEY: anonKey,
+    VITE_SUPABASE_PROJECT_ID: "ci-local-only",
+    SUPABASE_URL: api,
+    SUPABASE_PUBLISHABLE_KEY: anonKey,
+  };
+  // No service signing credential is passed to the frontend build.
+  delete env.SUPABASE_SERVICE_ROLE_KEY;
+  delete env.AUTH_TEST_JWT_SECRET;
+  await buildApplication(env);
+  await assertPublicBundleSafe(resolve(".output/public"));
+  server = spawn(process.execPath, [".output/server/index.mjs"], {
+    env: { ...env, HOST: "127.0.0.1", PORT: "4173", SUPABASE_SERVICE_ROLE_KEY: serviceKey },
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  server.on("exit", (code) => {
+    serverExitCode = code;
+  });
+  await poll(
+    "local compiled application",
+    async () => {
+      if (serverExitCode !== undefined) throw new Error("App server exited: " + serverExitCode);
+      try {
+        return (await fetch(app + "/auth")).ok;
+      } catch {
+        return false;
+      }
+    },
+    60_000,
+  );
+  pass("compiled app starts locally and public bundle has no service key or hosted backend URL");
+
+  const companyA = randomUUID();
+  const companyB = randomUUID();
+  const adminMail = newEmail("browser-admin");
+  const otherAdminMail = newEmail("browser-other");
+  const memberMail = newEmail("browser-member");
+  const inviteMail = newEmail("browser-invite");
+  const adminId = await createFixture(adminMail, "Administrador fictício");
+  const otherId = await createFixture(otherAdminMail, "Segundo administrador fictício");
+  await db`insert into public.companies(id,legal_name,cnpj,tax_regime,state)
+    values (${companyA},'Empresa E2E Alfa',${cnpj("987654320001")},'lucro_real','RS'),
+           (${companyB},'Empresa E2E Beta',${cnpj("876543210001")},'lucro_real','RS')`;
+  await db`insert into public.user_roles(company_id,user_id,role)
+    values (${companyA},${adminId},'admin'),(${companyB},${adminId},'compras'),(${companyB},${otherId},'admin')`;
+
+  browser = await chromium.launch({ headless: true });
+  const admin = await context();
+  await admin.page.goto(app + "/dashboard");
+  await admin.page.waitForURL("**/auth");
+  await visible(heading(admin.page, "Acesso à plataforma"));
+  await tab(admin.page, "Criar conta").click();
+  await visible(admin.page.getByText(/O cadastro público está desativado/));
+  await tab(admin.page, "Entrar").click();
+  pass("unauthenticated route protected and public registration disabled");
+
+  await login(admin.page, adminMail);
+  await visible(heading(admin.page, "Escolha a empresa para continuar"));
+  await admin.page.getByLabel("Empresa ativa").selectOption(companyA);
+  await visible(heading(admin.page, "Dashboard Executivo"));
+  await assertNoOverflow(admin.page);
+  await admin.page.screenshot({ path: join(resultsDir, "desktop-dashboard.png") });
+  pass("login, deliberate tenant selection and desktop dashboard layout");
+
+  await settings(admin.page);
+  await visible(heading(admin.page, "Cadastro da empresa"));
+  await admin.page.getByLabel("Cidade", { exact: true }).fill("Cidade de homologação");
+  await button(admin.page, "Salvar alterações").click();
+  await visible(admin.page.getByText("Dados da empresa salvos.", { exact: true }));
+  await button(admin.page, "Confirmar dados").click();
+  await visible(admin.page.getByText(/Confirmado em/));
+  const [confirmed] =
+    await db`select city,data_confirmed_by from public.companies where id=${companyA}`;
+  assert.equal(confirmed.city, "Cidade de homologação");
+  assert.equal(confirmed.data_confirmed_by, adminId);
+  await admin.page.getByLabel("Cidade", { exact: true }).fill("Cidade revisada");
+  await button(admin.page, "Salvar alterações").click();
+  await visible(admin.page.getByText("Pendente de confirmação", { exact: true }));
+  const [revised] = await db`select data_confirmed_at from public.companies where id=${companyA}`;
+  assert.equal(revised.data_confirmed_at, null);
+  pass("company validation, confirmation with authenticated actor and invalidation after edit");
+
+  await tab(admin.page, "Usuários e perfis").click();
+  await hidden(await newUserForm(admin.page, memberMail));
+  const memberRow = row(admin.page, memberMail);
+  await visible(memberRow.getByText("Compras", { exact: true }));
+  await visible(memberRow.getByText("Ativo", { exact: true }));
+  const [provisioned] = await db`select u.id, r.role from auth.users u
+      join public.user_roles r on r.user_id=u.id where u.email=${memberMail} and r.company_id=${companyA}`;
+  assert.equal(provisioned.role, "compras");
+  pass("admin creates actual Auth account through form and authenticated server function");
+
+  const duplicateDialog = await newUserForm(admin.page, memberMail);
+  await visible(admin.page.getByText("Este e-mail já possui conta.", { exact: true }));
+  assert.ok(await duplicateDialog.isVisible());
+  assert.equal(
+    await duplicateDialog.getByLabel("E-mail", { exact: true }).inputValue(),
+    memberMail,
+  );
+  await button(duplicateDialog, "Cancelar").click();
+  pass("duplicate account rejected with visible error and form preserved");
+
+  const member = await context();
+  await login(member.page, memberMail);
+  await visible(heading(member.page, "Dashboard Executivo"));
+  await settings(member.page);
+  assert.equal(await member.page.getByLabel("Razão social", { exact: true }).isDisabled(), true);
+  assert.equal(await button(member.page, "Salvar alterações").count(), 0);
+  await tab(member.page, "Usuários e perfis").click();
+  await visible(row(member.page, memberMail));
+  assert.equal(await button(member.page, "Novo usuário").count(), 0);
+  await member.page.goto(app + "/modulos/conciliacao");
+  await visible(member.page.getByText("Seu perfil não acessa este módulo", { exact: true }));
+  await member.page.goto(app + "/modulos/fornecedores");
+  await visible(member.page.getByText("Módulo planejado para as próximas fases", { exact: true }));
+  pass(
+    "read-only company settings, restricted direct module URL and no simulated module functionality",
+  );
+
+  await member.page.goto(app + "/dashboard");
+  await visible(heading(member.page, "Dashboard Executivo"));
+  await setActive(admin.page, memberMail, false);
+  await member.page.reload();
+  await visible(heading(member.page, "Acesso aguardando liberação"));
+  await button(memberRow, "Perfis").click();
+  const rolesDialog = admin.page.getByRole("dialog");
+  await rolesDialog.locator('[id$="-compras"]').click();
+  await rolesDialog.locator('[id$="-financeiro"]').click();
+  await button(rolesDialog, "Salvar perfis").click();
+  await hidden(rolesDialog);
+  await visible(memberRow.getByText("Financeiro", { exact: true }));
+  await visible(memberRow.getByText("Inativo", { exact: true }));
+  await member.page.reload();
+  await visible(heading(member.page, "Acesso aguardando liberação"));
+  await setActive(admin.page, memberMail, true);
+  await member.page.reload();
+  await visible(heading(member.page, "Dashboard Executivo"));
+  await member.page.goto(app + "/modulos/conciliacao");
+  await visible(member.page.getByText("Módulo planejado para as próximas fases", { exact: true }));
+  pass(
+    "suspension, role edit without reactivation, explicit reactivation and updated module access",
+  );
+
+  const adminRow = row(admin.page, adminMail);
+  await button(adminRow, "Perfis").click();
+  const lastAdminDialog = admin.page.getByRole("dialog");
+  await lastAdminDialog.locator('[id$="-admin"]').click();
+  await lastAdminDialog.locator('[id$="-fiscal"]').click();
+  await button(lastAdminDialog, "Salvar perfis").click();
+  await visible(admin.page.getByText(/A empresa precisa manter ao menos um administrador ativo/));
+  assert.ok(await lastAdminDialog.isVisible());
+  await button(lastAdminDialog, "Cancelar").click();
+  await visible(adminRow.getByText("Administrador", { exact: true }));
+  pass("last administrator protection surfaces a recoverable form error");
+
+  await admin.page.screenshot({ path: join(resultsDir, "desktop-users.png") });
+  await admin.page.getByLabel("Empresa ativa").selectOption(companyB);
+  await visible(heading(admin.page, "Configurações"));
+  await tab(admin.page, "Empresa").click();
+  await poll(
+    "tenant B company form",
+    async () =>
+      (await admin.page.getByLabel("Razão social", { exact: true }).inputValue()) ===
+      "Empresa E2E Beta",
+  );
+  assert.ok(await admin.page.getByLabel("Razão social", { exact: true }).isDisabled());
+  await tab(admin.page, "Usuários e perfis").click();
+  await visible(row(admin.page, adminMail));
+  assert.equal(await row(admin.page, memberMail).count(), 0);
+  assert.equal(await button(admin.page, "Novo usuário").count(), 0);
+  pass("tenant switch clears prior view and applies different role in the second company");
+
+  const mobile = await context({ width: 390, height: 844 });
+  await mobile.page.goto(app + "/auth");
+  await visible(heading(mobile.page, "Acesso à plataforma"));
+  await assertNoOverflow(mobile.page);
+  await mobile.page.screenshot({ path: join(resultsDir, "mobile-login.png") });
+  await login(mobile.page, memberMail);
+  await visible(heading(mobile.page, "Dashboard Executivo"));
+  await assertNoOverflow(mobile.page);
+  await button(mobile.page, "Alternar menu").click();
+  await visible(mobile.page.getByRole("link", { name: "Configurações", exact: true }));
+  await mobile.page.screenshot({ path: join(resultsDir, "mobile-navigation.png") });
+  pass("mobile login, dashboard and accessible navigation without horizontal overflow");
+
+  // The UI uses the real recovery endpoint, and Mailpit receives actual SMTP.
+  const recovery = await context();
+  await recovery.page.goto(app + "/auth");
+  await recovery.page.getByLabel("E-mail", { exact: true }).fill(memberMail);
+  await button(recovery.page, "Esqueci a senha").click();
+  await visible(
+    recovery.page.getByText("Se o e-mail existir, você receberá um link de redefinição.", {
+      exact: true,
+    }),
+  );
+  const recoveryLink = await mailLink(memberMail, "recovery");
+  await recovery.page.goto(recoveryLink);
+  await recovery.page.waitForURL("**/reset-password*");
+  await visible(heading(recovery.page, "Nova senha"));
+  await recovery.page.getByLabel("Senha", { exact: true }).fill(newPassword);
+  await button(recovery.page, "Salvar senha").click();
+  await recovery.page.waitForURL("**/dashboard");
+  await visible(heading(recovery.page, "Dashboard Executivo"));
+  await button(recovery.page, "Sair do sistema").click();
+  await recovery.page.waitForURL("**/auth");
+  await login(recovery.page, memberMail, newPassword);
+  await visible(heading(recovery.page, "Dashboard Executivo"));
+  pass("password recovery via actual SMTP link, browser password change and new login");
+
+  // Invitation is an Auth service integration; the app currently provisions
+  // users via provisional passwords, not an invitation button.
+  const invited = await context();
+  ok(
+    await service.auth.admin.inviteUserByEmail(inviteMail, { redirectTo: app + "/reset-password" }),
+    "invite",
+  );
+  const inviteLink = await mailLink(inviteMail, "invite");
+  await invited.page.goto(inviteLink);
+  await invited.page.waitForURL("**/reset-password*");
+  await invited.page.getByLabel("Senha", { exact: true }).fill(invitedPassword);
+  await button(invited.page, "Salvar senha").click();
+  await visible(heading(invited.page, "Acesso aguardando liberação"));
+  pass("Auth invitation SMTP link works without automatically granting a tenant membership");
+
+  assert.deepEqual(browserErrors, [], "Unexpected unhandled browser errors.");
+  console.log("BROWSER AND SMTP INTEGRATION PASSED");
+} finally {
+  await browser?.close();
+  if (server && server.exitCode === null) server.kill("SIGTERM");
+  await db.end();
+  proxy.closeAllConnections();
+  proxy.close();
+}
