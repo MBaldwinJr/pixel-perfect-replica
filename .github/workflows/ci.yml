@@ -33,7 +33,11 @@ jobs:
           node-version: 22.22.2
           cache: npm
       - name: Pin npm
-        run: npm install --global npm@11.21.3
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ci-npm" --no-audit --no-fund --no-progress npm@11.21.3
+          echo "$RUNNER_TEMP/ci-npm/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Verify npm version
+        run: test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci --no-audit --no-fund --no-progress
       - name: Public environment configuration
@@ -84,7 +88,11 @@ jobs:
           node-version: 22.22.2
           cache: npm
       - name: Pin npm
-        run: npm install --global npm@11.21.3
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ci-npm" --no-audit --no-fund --no-progress npm@11.21.3
+          echo "$RUNNER_TEMP/ci-npm/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Verify npm version
+        run: test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci --no-audit --no-fund --no-progress
       - name: Bootstrap, apply migrations and test policies
