@@ -26,8 +26,12 @@ export function EditRolesDialog({
   const update = useUpdateMemberRoles(companyId);
 
   const save = async () => {
-    await update.mutateAsync({ userId: member.userId, current: member.roles, next: roles });
-    setOpen(false);
+    try {
+      await update.mutateAsync({ userId: member.userId, current: member.roles, next: roles });
+      setOpen(false);
+    } catch {
+      // Mutation hook shows the error; keep the dialog open so the admin can review.
+    }
   };
 
   return (

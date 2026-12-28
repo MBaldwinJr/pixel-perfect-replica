@@ -16,7 +16,13 @@ export async function fetchCompanyMembers(companyId: string): Promise<CompanyMem
     .eq("company_id", companyId);
   if (error) throw new Error(error.message);
 
-  const ids = [...new Set(memberships.map((membership) => membership.user_id))];
+  const byUser = new Map<string, typeof memberships>();
+  for (const membership of memberships) {
+    const grouped = byUser.get(membership.user_id) ?? [];
+    grouped.push(membership);
+    byUser.set(membership.user_id, grouped);
+  }
+  const ids = [...byUser.keys()];
   if (ids.length === 0) return [];
 
   const { data: profiles, error: profileError } = await supabase
@@ -27,13 +33,13 @@ export async function fetchCompanyMembers(companyId: string): Promise<CompanyMem
 
   return profiles
     .map((profile) => {
-      const memberRoles = memberships.filter((membership) => membership.user_id === profile.id);
+      const memberRoles = byUser.get(profile.id) ?? [];
       return {
         userId: profile.id,
         fullName: profile.full_name,
         email: profile.email,
         active: profile.active && memberRoles.some((membership) => membership.active),
-        roles: memberRoles.map((membership) => membership.role),
+        roles: [...new Set(memberRoles.map((membership) => membership.role))],
       };
     })
     .sort((a, b) => (a.fullName ?? a.email).localeCompare(b.fullName ?? b.email));
@@ -45,21 +51,12 @@ export async function replaceMemberRoles(
   current: readonly AppRole[],
   next: readonly AppRole[],
 ): Promise<void> {
-  const toAdd = next.filter((role) => !current.includes(role));
-  const toRemove = current.filter((role) => !next.includes(role));
-  if (toAdd.length) {
-    const { error } = await supabase
-      .from("user_roles")
-      .insert(toAdd.map((role) => ({ company_id: companyId, user_id: userId, role })));
-    if (error) throw new Error(error.message);
-  }
-  if (toRemove.length) {
-    const { error } = await supabase
-      .from("user_roles")
-      .delete()
-      .eq("company_id", companyId)
-      .eq("user_id", userId)
-      .in("role", toRemove);
-    if (error) throw new Error(error.message);
-  }
+  const { data, error } = await supabase.rpc("replace_company_member_roles", {
+    _company_id: companyId,
+    _user_id: userId,
+    _expected_roles: [...current],
+    _roles: [...next],
+  });
+  if (error) throw new Error(error.message);
+  if (data !== next.length) throw new Error("Não foi possível confirmar a atualização dos perfis.");
 }

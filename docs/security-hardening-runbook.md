@@ -6,6 +6,7 @@ Apply these SQL migrations to a **staging/test Supabase project first**, in orde
 
 1. `drizzle/migrations/0003_security_hardening_and_suspension_guard.sql`
 2. `drizzle/migrations/0005_security_search_path_and_profile_admin.sql`
+3. `drizzle/migrations/0006_atomic_membership_and_provisioning.sql`
 
 Take a database backup before applying to production. These migrations change authorization helpers, RLS policies, membership state, administrator-protection triggers and profile visibility for authorized user management. They have **not** been applied to any hosted database by this repository change.
 
@@ -52,8 +53,8 @@ Do not run the insert for an unverified email or when an active administrator al
 
 ## Validation checklist
 
-- Run `supabase/tests/rls_isolation.sql` against a disposable Supabase database after applying the migrations.
-- Run `npm install`, `npm run lint`, `npm test` and `npm run build` in the project environment.
+- Run the SQL suites in CI against a fresh local PostgreSQL 16 service using `node supabase/tests/run-disposable-db.mjs`. The bootstrap emulates the Supabase Auth database schema; never run this bootstrap on a hosted project.
+- Run `npm ci`, `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` and `npm audit --audit-level=high`.
 - Confirm that a public signup creates no company role.
 - Confirm that an administrator can create a user and assign only the intended company roles.
 - Confirm that an active administrator can view an inactive colleague's profile to reactivate it, while the inactive account cannot read colleagues' profiles.
@@ -65,3 +66,17 @@ Do not run the insert for an unverified email or when an active administrator al
 ## Environment file
 
 The root `.env` must stay committed. It holds only public client settings (backend URL, publishable key, project id), which are shipped to every browser anyway, and the app build reads them from committed code. Removing it from version control blanks the app with "Missing Supabase environment variable(s)". Private keys (service role, database password, API secrets) never go in `.env`; they live in server secrets.
+
+## P0 release gate
+
+The new membership RPCs serialize writes by company, reject stale edits and direct client writes, preserve membership suspension and protect the last active administrator. Branch-scoped or inconsistent role assignments must be reviewed manually before role replacement. User provisioning now passes trusted server-only app metadata to the Auth Admin API; the Auth INSERT trigger creates the profile, roles and audit event in one database transaction. Ordinary signup and user-controlled metadata confer no roles.
+
+Before any merge or production deployment:
+
+1. Verify the actual hosted migration history and take a tested restorable backup; do not assume migrations 0003 or 0005 were applied. Inventory current administrators, suspended profiles, branch-scoped roles and mixed active/inactive memberships. Verify the intended first administrator.
+2. On a separate Supabase staging project, apply migrations in journal order. Verify the real Auth Admin API inserts the trusted provisioning metadata before the Auth trigger runs. Test correct-tenant creation, cross-tenant rejection, duplicate emails, failed provisioning rollback, signup without roles, password recovery and invitation/login configuration. The local PostgreSQL suite is not an end-to-end Auth/GoTrue test.
+3. Run the tenant isolation and concurrent administrator-suspension scenarios. Verify the UI with two companies and users with different roles; test explicit role selection, suspension/reactivation, auditing, and setup confirmation.
+4. Confirm both CI jobs pass, review any dependency advisories below the blocking severity, and require approval and successful status checks on `main`. Branch protection is a repository setting, not changed by this PR.
+5. Prepare an approved release window with application and database versions coordinated. Do not roll back by dropping data or blindly reversing authorization grants. If the migration fails, stop rollout, keep the previous application available where compatible, and use a reviewed corrective migration or tested backup restoration.
+
+No hosted project, migration, deployment, branch protection setting, or Lovable editor action is authorized by the P0 implementation itself.

@@ -4,44 +4,72 @@ import type { AppRole } from "@/domain/roles";
 import type { CompanyFormOutput } from "@/domain/company-schema";
 
 export type Company = Database["public"]["Tables"]["companies"]["Row"];
-export type IntegrationConfig = Database["public"]["Tables"]["integration_configs"]["Row"];
-export type AuditLog = Database["public"]["Tables"]["audit_logs"]["Row"];
+export type IntegrationConfig = Pick<
+  Database["public"]["Tables"]["integration_configs"]["Row"],
+  "id" | "provider" | "integration_type" | "status"
+>;
+export type AuditLog = Pick<
+  Database["public"]["Tables"]["audit_logs"]["Row"],
+  "id" | "action" | "entity" | "created_at"
+>;
 
 export interface Membership {
   readonly company: Company;
   readonly roles: readonly AppRole[];
 }
 
-export async function fetchMyMembership(userId: string): Promise<Membership | null> {
+export async function fetchMyMemberships(userId: string): Promise<Membership[]> {
   const { data, error } = await supabase
     .from("user_roles")
     .select("role, company_id, companies(*)")
     .eq("user_id", userId)
     .eq("active", true);
   if (error) throw new Error(error.message);
-  const first = data?.find((r) => r.companies);
-  if (!first?.companies) return null;
-  const roles = data.filter((r) => r.company_id === first.company_id).map((r) => r.role);
-  return { company: first.companies, roles };
+  const grouped = new Map<string, { company: Company; roles: Set<AppRole> }>();
+  for (const row of data ?? []) {
+    if (!row.companies) continue;
+    const entry = grouped.get(row.company_id) ?? {
+      company: row.companies,
+      roles: new Set<AppRole>(),
+    };
+    entry.roles.add(row.role);
+    grouped.set(row.company_id, entry);
+  }
+  return [...grouped.values()]
+    .map(({ company, roles }) => ({ company, roles: [...roles] }))
+    .sort(
+      (a, b) =>
+        a.company.legal_name.localeCompare(b.company.legal_name) ||
+        a.company.id.localeCompare(b.company.id),
+    );
 }
 
 export async function updateCompany(id: string, input: CompanyFormOutput): Promise<void> {
-  const { error } = await supabase.from("companies").update(input).eq("id", id);
+  const { data, error } = await supabase
+    .from("companies")
+    .update(input)
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
   if (error) throw new Error(error.message);
+  if (!data) throw new Error("Nenhuma empresa atualizada. Verifique as permissões.");
 }
 
-export async function confirmCompanyData(id: string, userId: string): Promise<void> {
-  const { error } = await supabase
+export async function confirmCompanyData(id: string): Promise<void> {
+  const { data, error } = await supabase
     .from("companies")
-    .update({ data_confirmed_at: new Date().toISOString(), data_confirmed_by: userId })
-    .eq("id", id);
+    .update({ data_confirmed_at: new Date().toISOString() })
+    .eq("id", id)
+    .select("data_confirmed_at")
+    .maybeSingle();
   if (error) throw new Error(error.message);
+  if (!data?.data_confirmed_at) throw new Error("Confirmação não registrada.");
 }
 
 export async function fetchIntegrations(companyId: string): Promise<IntegrationConfig[]> {
   const { data, error } = await supabase
     .from("integration_configs")
-    .select("*")
+    .select("id, provider, integration_type, status")
     .eq("company_id", companyId)
     .order("integration_type")
     .order("provider");
@@ -52,7 +80,7 @@ export async function fetchIntegrations(companyId: string): Promise<IntegrationC
 export async function fetchRecentAudit(companyId: string, limit = 8): Promise<AuditLog[]> {
   const { data, error } = await supabase
     .from("audit_logs")
-    .select("*")
+    .select("id, action, entity, created_at")
     .eq("company_id", companyId)
     .order("created_at", { ascending: false })
     .limit(limit);

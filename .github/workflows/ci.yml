@@ -2,13 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "security/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Lint, test and build
+    name: Lint, typecheck, test and build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -25,41 +25,67 @@ jobs:
       SUPABASE_URL: https://example.supabase.co
       SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
         with:
-          node-version: 22
-
-      - name: Upgrade npm
-        run: npm install --global npm@11.6.2
-
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+          cache: npm
+      - name: Pin npm
+        run: npm install --global npm@11.21.3
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --no-progress
-
-      - name: Format code
-        run: npm run format
-
-      - name: Commit formatting changes
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "No formatting changes to commit."
-          else
-            git commit -m "style: apply Prettier formatting"
-            git push
-          fi
-
+        run: npm ci --no-audit --no-fund --no-progress
+      - name: Public environment configuration
+        run: node scripts/check-public-env.mjs
+      - name: Format check
+        run: npm run format:check
       - name: Lint
         run: npm run lint
-
+      - name: Typecheck
+        run: npm run typecheck
       - name: Unit tests
         run: npm test
-
       - name: Production build
         run: npm run build
+      - name: Dependency audit (high and critical)
+        run: npm audit --audit-level=high
+
+  database:
+    name: Disposable PostgreSQL migration and RLS tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-local-test
+          POSTGRES_DB: peixoto_p0_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d peixoto_p0_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-local-test
+      PGDATABASE: peixoto_p0_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+          cache: npm
+      - name: Pin npm
+        run: npm install --global npm@11.21.3
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --no-progress
+      - name: Bootstrap, apply migrations and test policies
+        run: node supabase/tests/run-disposable-db.mjs
