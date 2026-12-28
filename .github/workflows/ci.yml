@@ -52,8 +52,12 @@ jobs:
         run: npm test
       - name: Production build
         run: npm run build
-      - name: Dependency audit (high and critical)
-        run: npm audit --audit-level=high
+      - name: Drizzle migration tooling smoke check (offline)
+        run: node scripts/check-drizzle-tooling.mjs
+      - name: Dependency audit (moderate and above)
+        run: npm audit --audit-level=moderate
+      - name: Production dependency audit (all severities)
+        run: npm audit --omit=dev --audit-level=low
 
   database:
     name: Disposable PostgreSQL migration and RLS tests

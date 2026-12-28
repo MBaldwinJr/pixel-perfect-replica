@@ -20,7 +20,9 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
-npm audit --audit-level=high
+node scripts/check-drizzle-tooling.mjs
+npm audit --audit-level=moderate
+npm audit --omit=dev --audit-level=low
 ```
 
 Os testes SQL e de concorrência são executados pelo CI em PostgreSQL 16 descartável. Veja o [runbook de segurança](docs/security-hardening-runbook.md) para a ordem das migrations e os critérios de homologação. Nunca conecte o executor de testes a um banco hospedado ou reutilizado.

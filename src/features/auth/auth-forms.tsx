@@ -1,32 +1,19 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { requestPasswordReset, signIn } from "./auth-service";
-
-const emailField = z.string().trim().email("E-mail inválido").max(255);
-const passwordField = z.string().min(8, "Mínimo de 8 caracteres").max(72);
-
-const signInSchema = z.object({
-  email: emailField,
-  password: z.string().min(1, "Informe a senha"),
-});
-const signUpSchema = z.object({
-  fullName: z.string().trim().min(2, "Informe o nome").max(150),
-  email: emailField,
-  password: passwordField,
-});
+import { emailField, signInSchema, type SignInFormValues } from "@/domain/user-schema";
 
 function FieldError({ message }: { readonly message?: string | undefined }) {
   return message ? <p className="text-xs text-destructive">{message}</p> : null;
 }
 
 export function SignInForm({ onSuccess }: { readonly onSuccess: () => void }) {
-  const form = useForm<z.infer<typeof signInSchema>>({
+  const form = useForm<SignInFormValues>({
     resolver: zodResolver(signInSchema),
     defaultValues: { email: "", password: "" },
   });

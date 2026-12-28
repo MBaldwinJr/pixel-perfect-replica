@@ -1,11 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { APP_ROLES } from "@/domain/roles";
-
-const companyIdSchema = z.string().uuid();
+import { createCompanyUserSchema, setCompanyUserActiveSchema } from "@/domain/user-schema";
 
 async function assertCompanyAdmin(
   supabase: SupabaseClient<Database>,
@@ -19,21 +16,9 @@ async function assertCompanyAdmin(
   if (!data) throw new Error("Acesso negado: somente administradores podem gerenciar usuários.");
 }
 
-const createUserSchema = z.object({
-  companyId: companyIdSchema,
-  email: z.string().trim().toLowerCase().email().max(255),
-  fullName: z.string().trim().min(2).max(150),
-  password: z.string().min(8).max(72),
-  roles: z
-    .array(z.enum(APP_ROLES))
-    .min(1)
-    .max(APP_ROLES.length)
-    .refine((roles) => new Set(roles).size === roles.length, "Perfis duplicados."),
-});
-
 export const createCompanyUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => createUserSchema.parse(input))
+  .inputValidator((input: unknown) => createCompanyUserSchema.parse(input))
   .handler(async ({ data, context }) => {
     await assertCompanyAdmin(context.supabase, data.companyId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -81,15 +66,9 @@ export const createCompanyUser = createServerFn({ method: "POST" })
     return { userId: created.user.id };
   });
 
-const setActiveSchema = z.object({
-  companyId: companyIdSchema,
-  userId: z.string().uuid(),
-  active: z.boolean(),
-});
-
 export const setCompanyUserActive = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => setActiveSchema.parse(input))
+  .inputValidator((input: unknown) => setCompanyUserActiveSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { data: updated, error } = await context.supabase.rpc("set_company_member_active", {
       _company_id: data.companyId,

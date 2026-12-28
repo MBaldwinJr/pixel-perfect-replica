@@ -55,7 +55,7 @@ Do not run the insert for an unverified email or when an active administrator al
 ## Validation checklist
 
 - Run the SQL suites in CI against a fresh local PostgreSQL 16 service using `node supabase/tests/run-disposable-db.mjs`. The bootstrap emulates the Supabase Auth database schema; never run this bootstrap on a hosted project. The separate `auth-api` job starts pinned Auth and PostgREST containers, with synthetic data and an ephemeral signing key.
-- Run `npm ci`, `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` and `npm audit --audit-level=high`.
+- Run `npm ci`, `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `node scripts/check-drizzle-tooling.mjs`, `npm audit --audit-level=moderate` and `npm audit --omit=dev --audit-level=low`.
 - Confirm that a public signup creates no company role.
 - Confirm that an administrator can create a user and assign only the intended company roles.
 - Confirm that an active administrator can view an inactive colleague's profile to reactivate it, while the inactive account cannot read colleagues' profiles.
@@ -85,3 +85,12 @@ No hosted project, migration, deployment, branch protection setting, or Lovable 
 ## Browser and SMTP validation (isolated CI)
 
 The real-services job also builds the app for a local Node server, launches Chromium with an explicit loopback-origin allowlist (only local application, Auth and REST origins are allowed), verifies the public bundle has no service signing credential, and exercises synthetic users in two companies through the actual UI. Playwright is pinned and installed into a temporary runner directory instead of changing runtime dependencies. The Mailpit SMTP listener is local-only and has no configured relay: it captures recovery and invitation mail without contacting real recipients. Recovery is exercised through the actual UI; the invitation is tested at the Auth API level, because the current app uses provisional passwords rather than an invitation UI. Successful runs upload synthetic desktop/mobile screenshots for review. Hosted provider DNS, SMTP credentials, delivery and migration history remain separate release gates.
+
+## Dependency and Zod compatibility review
+
+- The residual audit findings were development-tool dependencies: legacy `esbuild` under `@esbuild-kit/core-utils`, and `minimatch` under TypeScript ESLint.
+- Keep Drizzle Kit at 0.31.11 and override only the legacy loader's esbuild to 0.25.12, instead of the incompatible downgrade proposed by `npm audit fix --force`. A CI smoke check validates existing migration metadata and generates SQL for a temporary synthetic TypeScript schema, without connecting to any database.
+- Pin TypeScript ESLint 8.77.0, an already published release that resolves a patched minimatch. Both npm and Bun lockfiles are maintained; the release-age guard is unchanged.
+- Zod 4.6.7 stays pinned. Login, user creation and suspension use shared pure schemas. Regression tests verify normalization, password boundaries, strict booleans and UUIDs, role enumeration/deduplication and rejection or stripping of input that cannot be trusted for authorization. Database permission checks remain mandatory.
+- The local npm audit on 28 December 2026 found zero vulnerabilities at all severities, including development dependencies. CI now blocks moderate-or-higher findings and any runtime findings. Future advisories must be assessed against the lockfile before a release.
+- This closes the dependency-review gate, not the hosted-environment gate. The hosted migration history, real SMTP provider, administrators and backup/restore readiness must still be verified separately.
