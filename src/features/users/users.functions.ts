@@ -1,35 +1,24 @@
 import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { APP_ROLES } from "@/domain/roles";
-
-const companyIdSchema = z.string().uuid();
+import { createCompanyUserSchema, setCompanyUserActiveSchema } from "@/domain/user-schema";
 
 async function assertCompanyAdmin(
   supabase: SupabaseClient<Database>,
   companyId: string,
 ): Promise<void> {
-  const { data, error } = await supabase.rpc("has_company_role", {
+  const { data, error } = await supabase.rpc("can_provision_company_member_v2", {
     _company_id: companyId,
-    _roles: ["admin"],
   });
-  if (error) throw new Error(error.message);
+  if (error)
+    throw new Error("Não foi possível validar a versão de segurança e as permissões do banco.");
   if (!data) throw new Error("Acesso negado: somente administradores podem gerenciar usuários.");
 }
 
-const createUserSchema = z.object({
-  companyId: companyIdSchema,
-  email: z.string().trim().toLowerCase().email().max(255),
-  fullName: z.string().trim().min(2).max(150),
-  password: z.string().min(8).max(72),
-  roles: z.array(z.enum(APP_ROLES)).min(1).max(APP_ROLES.length),
-});
-
 export const createCompanyUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => createUserSchema.parse(input))
+  .inputValidator((input: unknown) => createCompanyUserSchema.parse(input))
   .handler(async ({ data, context }) => {
     await assertCompanyAdmin(context.supabase, data.companyId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -39,6 +28,15 @@ export const createCompanyUser = createServerFn({ method: "POST" })
       password: data.password,
       email_confirm: true,
       user_metadata: { full_name: data.fullName },
+      // Trusted Admin API metadata is consumed by the deferred auth.users
+      // INSERT trigger at commit, after GoTrue has persisted app_metadata. User-editable metadata grants no roles.
+      app_metadata: {
+        peixoto_provisioning: {
+          company_id: data.companyId,
+          actor_id: context.userId,
+          roles: data.roles,
+        },
+      },
     });
     if (error || !created.user) {
       throw new Error(
@@ -48,56 +46,36 @@ export const createCompanyUser = createServerFn({ method: "POST" })
       );
     }
 
-    const { error: roleError } = await context.supabase
+    // Fail closed if the Auth service or schema does not support the atomic
+    // provisioning contract. Never delete a user on an ambiguous network error.
+    const { data: roles, error: roleError } = await context.supabase
       .from("user_roles")
-      .insert(
-        data.roles.map((role) => ({ company_id: data.companyId, user_id: created.user.id, role })),
+      .select("role, active")
+      .eq("company_id", data.companyId)
+      .eq("user_id", created.user.id);
+    if (
+      roleError ||
+      roles?.length !== data.roles.length ||
+      !roles.every((membership) => membership.active && data.roles.includes(membership.role))
+    ) {
+      console.error("User provisioning verification failed", { userId: created.user.id });
+      throw new Error(
+        "Não foi possível confirmar o provisionamento. Solicite revisão administrativa antes de tentar novamente.",
       );
-    if (roleError) {
-      const { error: cleanupError } = await supabaseAdmin.auth.admin.deleteUser(created.user.id);
-      if (cleanupError) {
-        throw new Error(
-          `Usuário criado, mas a atribuição de perfil falhou e a conta não pôde ser removida: ${roleError.message}. Limpeza: ${cleanupError.message}`,
-        );
-      }
-      throw new Error(roleError.message);
     }
     return { userId: created.user.id };
   });
 
-const setActiveSchema = z.object({
-  companyId: companyIdSchema,
-  userId: z.string().uuid(),
-  active: z.boolean(),
-});
-
 export const setCompanyUserActive = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => setActiveSchema.parse(input))
+  .inputValidator((input: unknown) => setCompanyUserActiveSchema.parse(input))
   .handler(async ({ data, context }) => {
-    await assertCompanyAdmin(context.supabase, data.companyId);
-    if (data.userId === context.userId) throw new Error("Você não pode desativar a própria conta.");
-
-    const { data: membership, error: membershipError } = await context.supabase
-      .from("user_roles")
-      .select("id, active")
-      .eq("company_id", data.companyId)
-      .eq("user_id", data.userId)
-      .limit(1);
-    if (membershipError) throw new Error(membershipError.message);
-    if (!membership?.length) throw new Error("Usuário não pertence a esta empresa.");
-
-    // The active flag is scoped to this company. Database trigger protects the last
-    // active administrator and serializes concurrent attempts. Audit is trigger-based.
-    const { data: updated, error: updateError } = await context.supabase
-      .from("user_roles")
-      .update({ active: data.active })
-      .eq("company_id", data.companyId)
-      .eq("user_id", data.userId)
-      .select("id");
-    if (updateError) throw new Error(updateError.message);
-    if (!updated?.length)
-      throw new Error("Nenhum vínculo foi atualizado. Verifique as permissões e tente novamente.");
-
-    return { ok: true, updatedMemberships: updated.length };
+    const { data: updated, error } = await context.supabase.rpc("set_company_member_active", {
+      _company_id: data.companyId,
+      _user_id: data.userId,
+      _active: data.active,
+    });
+    if (error) throw new Error(error.message);
+    if (!updated) throw new Error("Nenhum vínculo foi atualizado.");
+    return { ok: true, updatedMemberships: updated };
   });

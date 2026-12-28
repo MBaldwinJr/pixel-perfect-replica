@@ -49,16 +49,14 @@ do $$ begin
   begin
     insert into public.user_roles(company_id,user_id,role) values ('a0000000-0000-4000-8000-000000000001','22222222-2222-4222-8222-222222222222','admin');
     insert into results values ('compras cannot self-promote to admin', false);
-  exception when others then insert into results values ('compras cannot self-promote to admin', true);
+  exception when insufficient_privilege then insert into results values ('compras cannot self-promote to admin', true);
   end;
 end $$;
 
 -- Deactivate the compras membership from the Peixoto administrator context.
 select set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
-update public.user_roles
-set active = false
-where company_id='a0000000-0000-4000-8000-000000000001'
-  and user_id='22222222-2222-4222-8222-222222222222';
+select public.set_company_member_active('a0000000-0000-4000-8000-000000000001',
+  '22222222-2222-4222-8222-222222222222', false);
 insert into results select 'active admin can inspect inactive member for reactivation',
   exists(select 1 from public.profiles where id='22222222-2222-4222-8222-222222222222');
 select set_config('request.jwt.claims','{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}',true);
@@ -75,7 +73,7 @@ do $$ begin
   begin
     insert into public.user_roles(company_id,user_id,role) values ('a0000000-0000-4000-8000-000000000001','33333333-3333-4333-8333-333333333333','admin');
     insert into results values ('other admin cannot join Peixoto', false);
-  exception when others then insert into results values ('other admin cannot join Peixoto', true);
+  exception when insufficient_privilege then insert into results values ('other admin cannot join Peixoto', true);
   end;
 end $$;
 
@@ -87,16 +85,20 @@ insert into results select 'user without role sees no company', (select count(*)
 select set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
 do $$ begin
   begin
-    delete from public.user_roles where user_id='11111111-1111-4111-8111-111111111111' and role='admin';
+    perform public.replace_company_member_roles('a0000000-0000-4000-8000-000000000001',
+      '11111111-1111-4111-8111-111111111111', array['admin']::public.app_role[], array['compras']::public.app_role[]);
     insert into results values ('cannot remove last admin', false);
-  exception when others then insert into results values ('cannot remove last admin', true);
+  exception when check_violation then insert into results values ('cannot remove last admin', true);
   end;
   begin
     update public.integration_configs set configuration='{"api_key":"x"}' where provider='Cielo';
     insert into results values ('credentials rejected in configuration', false);
-  exception when others then insert into results values ('credentials rejected in configuration', true);
+  exception when raise_exception then insert into results values ('credentials rejected in configuration', sqlerrm like 'Credenciais não podem%');
   end;
 end $$;
+
+insert into results select 'failed role replacement rolled back inserted role',
+  (select count(*) from public.user_roles where user_id='11111111-1111-4111-8111-111111111111')=1;
 
 reset role;
 -- Emit a report; fail only when an assertion failed. Successful runs roll back cleanly.

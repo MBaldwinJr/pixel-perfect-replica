@@ -259,6 +259,21 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      can_provision_company_member: { Args: { _company_id: string }; Returns: boolean };
+      can_provision_company_member_v2: { Args: { _company_id: string }; Returns: boolean };
+      replace_company_member_roles: {
+        Args: {
+          _company_id: string;
+          _user_id: string;
+          _expected_roles: Database["public"]["Enums"]["app_role"][];
+          _roles: Database["public"]["Enums"]["app_role"][];
+        };
+        Returns: number;
+      };
+      set_company_member_active: {
+        Args: { _company_id: string; _user_id: string; _active: boolean };
+        Returns: number;
+      };
       has_company_role: {
         Args: {
           _company_id: string;

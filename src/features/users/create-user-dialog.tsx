@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
 import { UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,31 +15,29 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { AppRole } from "@/domain/roles";
+import { createUserFormSchema, type CreateUserFormValues } from "@/domain/user-schema";
 import { RolePicker } from "./role-picker";
 import { useCreateMember } from "./use-users";
-
-const schema = z.object({
-  fullName: z.string().trim().min(2, "Informe o nome").max(150),
-  email: z.string().trim().email("E-mail inválido").max(255),
-  password: z.string().min(8, "Mínimo de 8 caracteres").max(72),
-});
-type FormValues = z.infer<typeof schema>;
 
 export function CreateUserDialog({ companyId }: { readonly companyId: string }) {
   const [open, setOpen] = useState(false);
   const [roles, setRoles] = useState<AppRole[]>([]);
   const create = useCreateMember(companyId);
-  const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
+  const form = useForm<CreateUserFormValues>({
+    resolver: zodResolver(createUserFormSchema),
     defaultValues: { fullName: "", email: "", password: "" },
   });
 
   const submit = form.handleSubmit(async (values) => {
     if (roles.length === 0) return;
-    await create.mutateAsync({ ...values, roles });
-    form.reset();
-    setRoles([]);
-    setOpen(false);
+    try {
+      await create.mutateAsync({ ...values, roles });
+      form.reset();
+      setRoles([]);
+      setOpen(false);
+    } catch {
+      // The mutation hook reports the error; preserve input for correction.
+    }
   });
 
   const err = form.formState.errors;

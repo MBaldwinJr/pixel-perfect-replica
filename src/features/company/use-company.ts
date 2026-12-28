@@ -5,16 +5,16 @@ import type { CompanyFormOutput } from "@/domain/company-schema";
 import {
   confirmCompanyData,
   fetchIntegrations,
-  fetchMyMembership,
+  fetchMyMemberships,
   fetchRecentAudit,
   updateCompany,
 } from "./company-service";
 
-export function useMembership() {
+export function useMemberships() {
   const { user } = useAuth();
   return useQuery({
     queryKey: ["membership", user?.id],
-    queryFn: () => fetchMyMembership(user!.id),
+    queryFn: () => fetchMyMemberships(user!.id),
     enabled: Boolean(user),
     retry: 2,
   });
@@ -51,9 +51,8 @@ export function useUpdateCompany(companyId: string) {
 
 export function useConfirmCompany(companyId: string) {
   const qc = useQueryClient();
-  const { user } = useAuth();
   return useMutation({
-    mutationFn: () => confirmCompanyData(companyId, user!.id),
+    mutationFn: () => confirmCompanyData(companyId),
     onSuccess: () => {
       toast.success("Cadastro confirmado administrativamente.");
       void qc.invalidateQueries({ queryKey: ["membership"] });

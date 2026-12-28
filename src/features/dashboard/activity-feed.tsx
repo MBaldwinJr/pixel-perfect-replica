@@ -15,6 +15,7 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   insert: "Criação",
   update: "Alteração",
   delete: "Remoção",
+  provision_user: "Provisionamento de usuário",
   activate_user: "Reativação",
   deactivate_user: "Desativação",
 };

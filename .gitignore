@@ -35,3 +35,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Synthetic browser evidence (GitHub Actions artifact)
+e2e-screenshots/

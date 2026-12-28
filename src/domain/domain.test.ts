@@ -59,3 +59,38 @@ describe("company form", () => {
     expect(parsed.trade_name).toBeNull();
   });
 });
+
+describe("company schema validation after the Zod upgrade", () => {
+  const valid = {
+    legal_name: "  Empresa de Teste  ",
+    trade_name: "  Loja  ",
+    cnpj: "13.364.076/0001-48",
+    tax_regime: "lucro_real",
+    state_registration: " ",
+    municipal_registration: "",
+    state: "RS",
+    city: " Tramandaí ",
+  };
+
+  it("normalizes text and maps blank optional values to null", () => {
+    expect(companyFormSchema.parse(valid)).toEqual({
+      ...valid,
+      legal_name: "Empresa de Teste",
+      trade_name: "Loja",
+      cnpj: "13364076000148",
+      state_registration: null,
+      municipal_registration: null,
+      city: "Tramandaí",
+    });
+  });
+
+  it.each([
+    { tax_regime: "invalid" },
+    { state: "XX" },
+    { cnpj: "13.364.076/0001-49" },
+    { legal_name: " " },
+    { trade_name: "x".repeat(201) },
+  ])("rejects invalid fiscal settings %j", (invalid) => {
+    expect(companyFormSchema.safeParse({ ...valid, ...invalid }).success).toBe(false);
+  });
+});
