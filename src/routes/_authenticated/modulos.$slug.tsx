@@ -52,7 +52,7 @@ function PlannedModulePage() {
         </header>
         {module.slug === "fornecedores" &&
           (canReadAgne ? (
-            <Tabs key={company.id} defaultValue="manual">
+            <Tabs key={company.id + "-suppliers"} defaultValue="manual">
               <TabsList>
                 <TabsTrigger value="manual">Cadastro manual</TabsTrigger>
                 <TabsTrigger value="agne">Fornecedores AGNE</TabsTrigger>
@@ -73,7 +73,7 @@ function PlannedModulePage() {
           ))}
         {module.slug === "produtos" &&
           (canReadAgne ? (
-            <Tabs key={company.id} defaultValue="manual">
+            <Tabs key={company.id + "-products"} defaultValue="manual">
               <TabsList>
                 <TabsTrigger value="manual">Cadastro manual</TabsTrigger>
                 <TabsTrigger value="agne">Catálogo AGNE</TabsTrigger>
