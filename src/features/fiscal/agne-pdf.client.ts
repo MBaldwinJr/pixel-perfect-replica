@@ -41,6 +41,15 @@ export async function readAgneReport(
     for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
       const page = await doc.getPage(pageNo);
       const { items } = await page.getTextContent();
+      const [xMin, yMin, xMax, yMax] = page.view;
+      if (
+        xMin === undefined ||
+        yMin === undefined ||
+        xMax === undefined ||
+        yMax === undefined ||
+        ![xMin, yMin, xMax, yMax].every(Number.isFinite)
+      )
+        throw new Error("Dimensões da página inválidas.");
       const parsed = parseAgnePage(
         items.flatMap((i) =>
           "str" in i
@@ -48,8 +57,8 @@ export async function readAgneReport(
             : [],
         ),
         pageNo,
-        page.view[2] - page.view[0],
-        page.view[3] - page.view[1],
+        xMax - xMin,
+        yMax - yMin,
       );
       if (reportCompany && reportCompany !== parsed.company)
         throw new Error("Identificação da empresa mudou entre as páginas.");

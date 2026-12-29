@@ -453,6 +453,7 @@ try {
   const issuedXml = xml
     .replaceAll(accessKey, issuedKey)
     .replace("<nNF>1</nNF>", "<nNF>2</nNF>")
+    .replace("<cProd>F-1</cProd>", "<cProd>00123</cProd>")
     .replace("<cDV>" + accessKey.at(-1), "<cDV>" + issuedKey.at(-1))
     .replace("<emit><CNPJ>" + cnpj("112223330001"), "<emit><CNPJ>" + cnpj("987654320001"))
     .replace("<dest><CNPJ>" + cnpj("987654320001") + "</CNPJ>", "<dest><CPF>52998224725</CPF>")
@@ -474,6 +475,13 @@ try {
   await hidden(fiscalDialog);
   await button(admin.page, "Ver NF-e 2").click();
   await visible(admin.page.getByRole("dialog").getByText(/Pessoa física \(CPF protegido\)/));
+  await visible(
+    admin.page
+      .getByRole("dialog")
+      .getByText("1 de 1 itens localizados pelo código interno; 1 com diferença de NCM ou CEST.", {
+        exact: true,
+      }),
+  );
   assert.equal(
     await admin.page.getByRole("dialog").getByText("52998224725", { exact: false }).count(),
     0,
