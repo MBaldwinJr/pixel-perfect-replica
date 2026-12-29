@@ -161,6 +161,44 @@ set local role anon;
 select pg_temp.expect_state('AGNE anonymous cannot read rows',$q$select * from public.fiscal_erp_product_rows$q$,'42501');
 reset role;
 
+
+-- Supplier snapshot: duplicates by business ID must not merge internal codes.
+create temp table agne_supplier_fixture(data jsonb);
+grant select on agne_supplier_fixture to service_role;
+insert into agne_supplier_fixture values ('[
+ {"code":"001","name":"Synthetic supplier A","person_type":"legal","document_kind":"cnpj","cnpj":"11222333000181","status":"active","source_page":1,"printed_page":1},
+ {"code":"002","name":"Synthetic supplier B","person_type":null,"document_kind":"cnpj","cnpj":"11222333000181","status":"inactive","source_page":1,"printed_page":1},
+ {"code":"003","name":"Synthetic person","person_type":"natural","document_kind":"cpf","cnpj":null,"status":"active","source_page":1,"printed_page":1},
+ {"code":"004","name":"Synthetic invalid business","person_type":"legal","document_kind":"cnpj","cnpj":"00000000000000","status":"active","source_page":1,"printed_page":1}
+]');
+set local role service_role;
+insert into results select 'supplier AGNE first import',(public.import_agne_supplier_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'Synthetic report','2026-12-01T12:00:00',1,(select data from agne_supplier_fixture))->>'outcome')='imported';
+insert into results select 'supplier AGNE retry idempotent',(public.import_agne_supplier_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'Synthetic report','2026-12-01T12:00:00',1,(select data from agne_supplier_fixture))->>'outcome')='duplicate';
+select pg_temp.expect_state('supplier AGNE conflict on same source',$q$select public.import_agne_supplier_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'Changed report','2026-12-01T12:00:00',1,(select data from agne_supplier_fixture))$q$,'23505');
+select pg_temp.expect_state('supplier AGNE duplicate internal codes roll back',$q$select public.import_agne_supplier_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'Synthetic report','2026-12-01T12:00:00',1,(select data||data from agne_supplier_fixture))$q$,'23505');
+select pg_temp.expect_state('supplier AGNE unknown CPF field denied',$q$select public.import_agne_supplier_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'Synthetic report','2026-12-01T12:00:00',1,(select jsonb_set(data,'{2,cpf}','"12345678900"') from agne_supplier_fixture))$q$,'22023');
+select pg_temp.expect_state('supplier AGNE CPF cannot be stored in CNPJ field',$q$select public.import_agne_supplier_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'Synthetic report','2026-12-01T12:00:00',1,(select jsonb_set(data,'{2,cnpj}','"12345678900"') from agne_supplier_fixture))$q$,'22023');
+select pg_temp.expect_state('supplier AGNE incomplete pages denied',$q$select public.import_agne_supplier_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'Synthetic report','2026-12-01T12:00:00',2,(select data from agne_supplier_fixture))$q$,'22023');
+select pg_temp.expect_state('supplier AGNE wrong tenant actor denied',$q$select public.import_agne_supplier_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000003',repeat('b',64),'Synthetic report','2026-12-01T12:00:00',1,(select data from agne_supplier_fixture))$q$,'42501');
+insert into results select 'supplier AGNE distinct codes preserved and calculated validity',(select count(*) from public.fiscal_erp_supplier_imports)=1 and (select count(*) from public.fiscal_erp_supplier_rows)=4 and (select count(*) from public.fiscal_erp_supplier_rows where cnpj_valid)=2 and (select count(*) from public.fiscal_erp_supplier_rows where cnpj_valid=false)=1 and (select count(*) from public.fiscal_erp_supplier_rows where document_kind='cpf' and cnpj is null)=1;
+reset role;
+insert into results select 'supplier AGNE auditable import and manual supplier intact',(select count(*) from public.audit_logs where entity='fiscal_erp_supplier_imports')=1 and (select count(*) from public.fiscal_suppliers)=1;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into results select 'supplier AGNE admin reads snapshot',(select count(*) from public.fiscal_erp_supplier_rows)=4;
+select pg_temp.expect_state('supplier AGNE browser cannot call privileged RPC',$q$select public.import_agne_supplier_report(null,null,null,null,null,null,null)$q$,'42501');
+select pg_temp.expect_state('supplier AGNE browser cannot mutate rows',$q$update public.fiscal_erp_supplier_rows set name='Changed'$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+insert into results select 'supplier AGNE auditor can read rows',(select count(*) from public.fiscal_erp_supplier_rows)=4;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+insert into results select 'supplier AGNE tenant isolation',(select count(*) from public.fiscal_erp_supplier_rows)=0 and (select count(*) from public.fiscal_erp_supplier_imports)=0;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000005","role":"authenticated"}',true);
+insert into results select 'supplier AGNE commercial cannot read rows',(select count(*) from public.fiscal_erp_supplier_rows)=0;
+reset role;
+set local role anon;
+select pg_temp.expect_state('supplier AGNE anonymous denied',$q$select * from public.fiscal_erp_supplier_rows$q$,'42501');
+reset role;
+
 do $$
 declare r record;
 begin

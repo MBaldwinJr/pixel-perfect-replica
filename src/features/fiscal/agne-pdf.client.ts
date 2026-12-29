@@ -5,10 +5,18 @@ import {
   MAX_AGNE_ROWS,
   MAX_AGNE_PAYLOAD_BYTES,
   parseAgnePage,
-  type AgneProductInput,
+  type PdfText,
 } from "@/domain/agne-catalog";
 
-export async function readAgneReport(
+import { agneSupplierImportSchema, parseAgneSupplierPage } from "@/domain/agne-suppliers";
+
+async function readReport<Row>(
+  parser: (
+    items: PdfText[],
+    page: number,
+    width: number,
+    height: number,
+  ) => { company: string; rows: Row[]; date?: string },
   file: File,
   companyId: string,
   onProgress: (done: number, total: number) => void,
@@ -35,7 +43,8 @@ export async function readAgneReport(
     const doc = await task.promise;
     if (doc.numPages < 1 || doc.numPages > MAX_AGNE_PAGES)
       throw new Error("Relatório deve ter de 1 a 400 páginas.");
-    const rows: AgneProductInput[] = [];
+    const rows: Row[] = [];
+    let reportDate: string | undefined;
     let reportCompany = "";
     onProgress(0, doc.numPages);
     for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
@@ -50,7 +59,7 @@ export async function readAgneReport(
         ![xMin, yMin, xMax, yMax].every(Number.isFinite)
       )
         throw new Error("Dimensões da página inválidas.");
-      const parsed = parseAgnePage(
+      const parsed = parser(
         items.flatMap((i) =>
           "str" in i
             ? [{ text: i.str, x: i.transform[4], y: i.transform[5], end: i.transform[4] + i.width }]
@@ -62,6 +71,9 @@ export async function readAgneReport(
       );
       if (reportCompany && reportCompany !== parsed.company)
         throw new Error("Identificação da empresa mudou entre as páginas.");
+      if (pageNo > 1 && reportDate !== parsed.date)
+        throw new Error("Data do relatório mudou entre as páginas.");
+      reportDate = parsed.date;
       reportCompany = parsed.company;
       rows.push(...parsed.rows);
       if (rows.length > MAX_AGNE_ROWS) throw new Error("Limite de 20 mil produtos excedido.");
@@ -70,14 +82,32 @@ export async function readAgneReport(
     }
     if (new TextEncoder().encode(JSON.stringify(rows)).length > MAX_AGNE_PAYLOAD_BYTES)
       throw new Error("Relatório excede limite de dados.");
-    return agneImportSchema.parse({
+    return {
       companyId,
       sourceHash,
       reportCompany,
+      reportDate,
       pageCount: doc.numPages,
       rows,
-    });
+    };
   } finally {
     await task.destroy();
   }
+}
+
+export async function readAgneReport(
+  file: File,
+  companyId: string,
+  onProgress: (done: number, total: number) => void,
+) {
+  return agneImportSchema.parse(await readReport(parseAgnePage, file, companyId, onProgress));
+}
+export async function readAgneSupplierReport(
+  file: File,
+  companyId: string,
+  onProgress: (done: number, total: number) => void,
+) {
+  return agneSupplierImportSchema.parse(
+    await readReport(parseAgneSupplierPage, file, companyId, onProgress),
+  );
 }

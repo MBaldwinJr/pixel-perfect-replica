@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import postgres from "postgres";
-import { syntheticAgnePdf } from "./agne-fixture.mjs";
+import { syntheticAgnePdf, syntheticAgneSupplierPdf } from "./agne-fixture.mjs";
 
 assert.equal(process.env.CI, "true");
 assert.equal(process.env.PGHOST, "127.0.0.1");
@@ -334,6 +334,33 @@ try {
   await button(fiscalDialog, "Salvar fornecedor").click();
   await hidden(fiscalDialog);
   await visible(admin.page.getByText("Fornecedor fiscal sintético", { exact: true }));
+  await tab(admin.page, "Fornecedores AGNE").click();
+  const supplierPdf = {
+    name: "synthetic-suppliers.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgneSupplierPdf(),
+  };
+  await admin.page.getByLabel("PDF de fornecedores").setInputFiles(supplierPdf);
+  await visible(admin.page.getByText("Empresa no relatório: Empresa sintética", { exact: true }));
+  const confirmSuppliers = button(admin.page, "Confirmar importação de fornecedores");
+  assert.ok(await confirmSuppliers.isDisabled());
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmSuppliers.click();
+  await visible(admin.page.getByText("3 fornecedores registrados.", { exact: true }));
+  await visible(admin.page.getByText("Fornecedor AGNE sintético", { exact: true }));
+  await visible(admin.page.getByText("CPF protegido", { exact: true }));
+  assert.equal(await admin.page.getByText("123.456.789-00", { exact: false }).count(), 0);
+  await admin.page.getByLabel("PDF de fornecedores").setInputFiles(supplierPdf);
+  await visible(admin.page.getByText("Empresa no relatório: Empresa sintética", { exact: true }));
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmSuppliers.click();
+  await visible(
+    admin.page.getByText("Relatório de fornecedores já registrado (idêntico).", { exact: true }),
+  );
+  pass(
+    "supplier AGNE actual PDF preview, CPF redaction, duplicate CNPJ preservation and idempotent retry",
+  );
+
   await admin.page.getByRole("link", { name: "Produtos", exact: true }).click();
   await button(admin.page, "Novo produto").click();
   fiscalDialog = admin.page.getByRole("dialog");
@@ -420,6 +447,14 @@ try {
   await button(fiscalDialog, "Fechar").click();
   await hidden(fiscalDialog);
   await button(admin.page, "Ver NF-e 1").click();
+  await visible(
+    admin.page
+      .getByRole("dialog")
+      .getByText(
+        "2 cadastros com o mesmo CNPJ do emitente. Correspondência ambígua, revise antes de vincular.",
+        { exact: true },
+      ),
+  );
   const itemCell = admin.page.getByRole("dialog").getByRole("cell", { name: /Item XML sintético/ });
   await visible(itemCell.getByText("Item XML sintético", { exact: true }));
   await visible(itemCell.getByText("F-1", { exact: true }));

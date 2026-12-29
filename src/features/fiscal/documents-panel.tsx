@@ -1,3 +1,4 @@
+import { AgneSupplierComparison } from "./agne-supplier-comparison";
 import { AgneNfeComparison } from "./agne-nfe-comparison";
 import { useState, type ChangeEvent } from "react";
 import { FileUp, FileText } from "lucide-react";
@@ -220,6 +221,9 @@ function DocumentDetail({
               <Metric key={field} label={label + " declarado"} value={doc[field]} />
             ))}
           </div>
+          {doc.direction === "received" && (
+            <AgneSupplierComparison companyId={doc.company_id} cnpj={doc.issuer_cnpj} />
+          )}
           {doc.direction === "issued" && items.data && (
             <AgneNfeComparison companyId={doc.company_id} items={items.data} />
           )}

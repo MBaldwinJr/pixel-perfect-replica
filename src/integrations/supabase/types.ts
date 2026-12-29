@@ -88,6 +88,20 @@ type AgneImportRow = {
   imported_by: string;
   imported_at: string;
 };
+type AgneSupplierImportRow = AgneImportRow & { report_date: string };
+type AgneSupplierRow = {
+  company_id: string;
+  import_id: string;
+  code: string;
+  name: string;
+  person_type: "legal" | "natural" | null;
+  document_kind: "cnpj" | "cpf" | "none";
+  cnpj: string | null;
+  cnpj_valid: boolean | null;
+  status: "active" | "inactive";
+  source_page: number;
+  printed_page: number;
+};
 type AgneProductRow = {
   company_id: string;
   import_id: string;
@@ -122,6 +136,18 @@ export type Database = {
     Tables: {
       fiscal_suppliers: FiscalCatalogTable<FiscalSupplierRow>;
       fiscal_products: FiscalCatalogTable<FiscalProductRow>;
+      fiscal_erp_supplier_imports: {
+        Row: AgneSupplierImportRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      fiscal_erp_supplier_rows: {
+        Row: AgneSupplierRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       fiscal_erp_product_imports: {
         Row: AgneImportRow;
         Insert: never;
@@ -399,6 +425,18 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      import_agne_supplier_report: {
+        Args: {
+          _company_id: string;
+          _actor_id: string;
+          _source_hash: string;
+          _report_company: string;
+          _report_date: string;
+          _page_count: number;
+          _rows: Json;
+        };
+        Returns: Json;
+      };
       import_agne_product_report: {
         Args: {
           _company_id: string;

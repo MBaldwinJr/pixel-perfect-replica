@@ -6,6 +6,7 @@ import { useCurrentMembership } from "@/features/company/membership-context";
 import { SuppliersPanel, ProductsPanel } from "@/features/fiscal/catalog-panels";
 import { DocumentsPanel } from "@/features/fiscal/documents-panel";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { AgneSuppliersPanel } from "@/features/fiscal/agne-suppliers-panel";
 import { AgneCatalogPanel } from "@/features/fiscal/agne-catalog-panel";
 import { TaxEvidencePanel } from "@/features/fiscal/tax-evidence-panel";
 
@@ -49,9 +50,27 @@ function PlannedModulePage() {
           <h1 className="font-display text-2xl font-semibold tracking-tight">{module.title}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{module.description}</p>
         </header>
-        {module.slug === "fornecedores" && (
-          <SuppliersPanel key={company.id} companyId={company.id} canEdit={canEdit} />
-        )}
+        {module.slug === "fornecedores" &&
+          (canReadAgne ? (
+            <Tabs key={company.id} defaultValue="manual">
+              <TabsList>
+                <TabsTrigger value="manual">Cadastro manual</TabsTrigger>
+                <TabsTrigger value="agne">Fornecedores AGNE</TabsTrigger>
+              </TabsList>
+              <TabsContent value="manual">
+                <SuppliersPanel companyId={company.id} canEdit={canEdit} />
+              </TabsContent>
+              <TabsContent value="agne">
+                <AgneSuppliersPanel
+                  companyId={company.id}
+                  companyName={company.legal_name}
+                  canImport={canImport}
+                />
+              </TabsContent>
+            </Tabs>
+          ) : (
+            <SuppliersPanel key={company.id} companyId={company.id} canEdit={canEdit} />
+          ))}
         {module.slug === "produtos" &&
           (canReadAgne ? (
             <Tabs key={company.id} defaultValue="manual">
