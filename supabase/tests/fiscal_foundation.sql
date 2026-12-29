@@ -1,0 +1,109 @@
+-- Synthetic P1 data only. All rows and temporary helpers are rolled back.
+begin;
+create temp table results(test text, ok boolean not null);
+grant all on results to authenticated,anon,service_role;
+create function pg_temp.expect_state(label text,statement text,expected text)
+returns void language plpgsql as $$
+begin
+  begin
+    execute statement;
+    insert into results values(label,false);
+  exception when others then
+    insert into results values(label,sqlstate=expected);
+    if sqlstate<>expected then raise notice 'Unexpected SQLSTATE % for %: %',sqlstate,label,sqlerrm; end if;
+  end;
+end;
+$$;
+insert into auth.users(id,email) values
+ ('31000000-0000-4000-8000-000000000001','p1-admin@test.invalid'),
+ ('31000000-0000-4000-8000-000000000002','p1-auditor@test.invalid'),
+ ('31000000-0000-4000-8000-000000000003','p1-other@test.invalid'),
+ ('31000000-0000-4000-8000-000000000004','p1-branch@test.invalid');
+insert into public.companies(id,legal_name,cnpj,tax_regime,state) values
+ ('32000000-0000-4000-8000-000000000001','P1 tenant A','12345678000195','lucro_real','RS'),
+ ('32000000-0000-4000-8000-000000000002','P1 tenant B','11222333000181','lucro_real','RS');
+insert into public.branches(id,company_id,name,cnpj,state) values
+ ('33000000-0000-4000-8000-000000000001','32000000-0000-4000-8000-000000000001','P1 branch','12345678000276','RS');
+insert into public.user_roles(company_id,user_id,role,branch_id) values
+ ('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','admin',null),
+ ('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000002','auditor',null),
+ ('32000000-0000-4000-8000-000000000002','31000000-0000-4000-8000-000000000003','admin',null),
+ ('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000004','fiscal','33000000-0000-4000-8000-000000000001');
+
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into public.fiscal_suppliers(company_id,cnpj,legal_name,state,active)
+ values('32000000-0000-4000-8000-000000000001','11222333000181','P1 supplier','RS',true);
+insert into public.fiscal_products(company_id,sku,description,unit,ncm,cest,active)
+ values('32000000-0000-4000-8000-000000000001','SKU-1','P1 product','UN','25232910',null,true);
+insert into results select 'admin creates supplier and product', (select count(*) from public.fiscal_suppliers)=1 and (select count(*) from public.fiscal_products)=1;
+update public.fiscal_products set ncm='25232990' where sku='SKU-1';
+insert into results select 'catalog edit persisted', (select ncm from public.fiscal_products where sku='SKU-1')='25232990';
+select pg_temp.expect_state('invalid supplier check digit rejected',$q$insert into public.fiscal_suppliers(company_id,cnpj,legal_name,state) values('32000000-0000-4000-8000-000000000001','11222333000182','Invalid','RS')$q$,'23514');
+select pg_temp.expect_state('duplicate supplier rejected',$q$insert into public.fiscal_suppliers(company_id,cnpj,legal_name,state) values('32000000-0000-4000-8000-000000000001','11222333000181','Duplicate','RS')$q$,'23505');
+select pg_temp.expect_state('duplicate SKU case insensitive',$q$insert into public.fiscal_products(company_id,sku,description,unit) values('32000000-0000-4000-8000-000000000001','sku-1','Duplicate','UN')$q$,'23505');
+select pg_temp.expect_state('foreign tenant insert forbidden',$q$insert into public.fiscal_products(company_id,sku,description,unit) values('32000000-0000-4000-8000-000000000002','X','Forbidden','UN')$q$,'42501');
+select pg_temp.expect_state('tenant reassignment forbidden',$q$update public.fiscal_products set company_id='32000000-0000-4000-8000-000000000002'$q$,'42501');
+select pg_temp.expect_state('supplier identity immutable',$q$update public.fiscal_suppliers set cnpj='12345678000195'$q$,'42501');
+select pg_temp.expect_state('direct document insert forbidden',$q$insert into public.fiscal_documents(company_id) values('32000000-0000-4000-8000-000000000001')$q$,'42501');
+select pg_temp.expect_state('direct raw source select forbidden',$q$select * from public.fiscal_document_sources$q$,'42501');
+select pg_temp.expect_state('client cannot invoke trusted import',$q$select public.import_fiscal_nfe(null,null,'x','{}')$q$,'42501');
+insert into results select 'admin authorized preflight',public.can_import_fiscal_nfe('32000000-0000-4000-8000-000000000001');
+
+-- Service RPC receives a parsed payload only from a trusted server. Parser
+-- and real browser path are separately tested; this suite tests transactions.
+reset role;
+create temp table payload(data jsonb);
+grant select on payload to service_role;
+insert into payload values ('{
+ "access_key":"43261211222333000181550010000000011123456780",
+ "issued_at":"2026-12-01T10:00:00-03:00","issue_date":"2026-12-01","series":"1","number":"1",
+ "issuer_cnpj":"11222333000181","issuer_name":"P1 synthetic supplier","recipient_cnpj":"12345678000195",
+ "protocol":"123456789012345","status_code":"100","invoice_total":"20.30","product_total":"20.30","icms":"0.10","pis":"0.00",
+ "items":[{"line":1,"supplier_code":"SKU-F","description":"P1 sample","ncm":"25232910","cfop":"5102","unit":"UN","quantity":"2.0000","unit_price":"10.1500000000","product_total":"20.30"}]
+}');
+set local role service_role;
+select pg_temp.expect_state('wrong actor rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000003','<synthetic/>',(select data from payload))$q$,'42501');
+select pg_temp.expect_state('branch scoped actor rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000004','<synthetic/>',(select data from payload))$q$,'42501');
+select pg_temp.expect_state('wrong recipient rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<synthetic/>',(select jsonb_set(data,'{recipient_cnpj}','"11222333000181"') from payload))$q$,'22023');
+select pg_temp.expect_state('invalid item rolls back document',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<synthetic/>',(select jsonb_set(data,'{items,0,ncm}','"BAD"') from payload))$q$,'23514');
+insert into results select 'failed import leaves no document or source', (select count(*) from public.fiscal_documents)=0 and (select count(*) from public.fiscal_document_sources)=0;
+insert into results select 'first import recorded',(public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<synthetic/>',(select data from payload))->>'outcome')='imported';
+insert into results select 'identical retry idempotent',(public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<synthetic/>',(select data from payload))->>'outcome')='duplicate';
+select pg_temp.expect_state('same key different source rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<different/>',(select data from payload))$q$,'23505');
+insert into results select 'exactly one document item and source', (select count(*) from public.fiscal_documents)=1 and (select count(*) from public.fiscal_document_items)=1 and (select count(*) from public.fiscal_document_sources)=1;
+insert into results select 'raw source hash retained', exists(select 1 from public.fiscal_documents d join public.fiscal_document_sources s on d.id=s.document_id where d.source_sha256=encode(sha256(convert_to(s.xml_text,'UTF8')),'hex'));
+reset role;
+insert into results select 'one audit event with actor', (select count(*) from public.audit_logs where company_id='32000000-0000-4000-8000-000000000001' and action='import' and user_id='31000000-0000-4000-8000-000000000001')=1;
+
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+insert into results select 'auditor reads document and item', (select count(*) from public.fiscal_documents)=1 and (select count(*) from public.fiscal_document_items)=1;
+insert into results select 'auditor cannot import',not public.can_import_fiscal_nfe('32000000-0000-4000-8000-000000000001');
+select pg_temp.expect_state('auditor write denied',$q$insert into public.fiscal_products(company_id,sku,description,unit) values('32000000-0000-4000-8000-000000000001','NO','No','UN')$q$,'42501');
+insert into results select 'exact summary missing differs from zero', (s->>'documents')::integer=1 and s->'taxes'->'pis'->>'amount'='0.00' and s->'taxes'->'icms'->>'amount'='0.10' and s->'taxes'->'ibs'->>'amount' is null and (s->'taxes'->'ibs'->>'documents')::integer=0
+from (select public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-01') s) x;
+insert into results select 'empty month has no monetary totals', (s->>'documents')::integer=0 and s->>'invoice_total' is null
+from (select public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2027-01-01') s) x;
+select pg_temp.expect_state('summary rejects non month boundary',$q$select public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-02')$q$,'22023');
+select pg_temp.expect_state('auditor cannot access another tenant summary',$q$select public.fiscal_document_summary('32000000-0000-4000-8000-000000000002','2026-12-01')$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+insert into results select 'other admin sees no prior tenant data',(select count(*) from public.fiscal_documents)=0 and (select count(*) from public.fiscal_document_items)=0 and (select count(*) from public.fiscal_suppliers)=0 and (select count(*) from public.fiscal_products)=0;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000004","role":"authenticated"}',true);
+insert into results select 'branch fiscal sees no company wide data',(select count(*) from public.fiscal_documents)=0 and (select count(*) from public.fiscal_products)=0 and not public.can_import_fiscal_nfe('32000000-0000-4000-8000-000000000001');
+reset role;
+set local role anon;
+select pg_temp.expect_state('anonymous cannot read catalog',$q$select * from public.fiscal_suppliers$q$,'42501');
+select pg_temp.expect_state('anonymous cannot read summary',$q$select public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-01')$q$,'42501');
+reset role;
+
+do $$
+declare r record;
+begin
+  for r in select * from results order by test loop
+    if not r.ok then raise exception 'FAIL %',r.test; end if;
+    raise notice 'PASS P1 fiscal: %',r.test;
+  end loop;
+end;
+$$;
+rollback;

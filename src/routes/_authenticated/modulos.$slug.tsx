@@ -3,11 +3,14 @@ import { Construction, Lock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { canAccessModule, findModule } from "@/domain/modules";
 import { useCurrentMembership } from "@/features/company/membership-context";
+import { SuppliersPanel, ProductsPanel } from "@/features/fiscal/catalog-panels";
+import { DocumentsPanel } from "@/features/fiscal/documents-panel";
+import { TaxEvidencePanel } from "@/features/fiscal/tax-evidence-panel";
 
 export const Route = createFileRoute("/_authenticated/modulos/$slug")({
   loader: ({ params }) => {
     const module = findModule(params.slug);
-    if (!module || module.status !== "em_desenvolvimento") throw notFound();
+    if (!module || ["dashboard", "configuracoes"].includes(module.slug)) throw notFound();
     return { module };
   },
   head: ({ loaderData }) => {
@@ -29,14 +32,39 @@ export const Route = createFileRoute("/_authenticated/modulos/$slug")({
 
 function PlannedModulePage() {
   const { module } = Route.useLoaderData();
-  const { roles } = useCurrentMembership();
-  const allowed = canAccessModule(module, roles);
+  const { company, roles, companyWideRoles } = useCurrentMembership();
+  const isActive = module.status === "ativo";
+  const allowed = canAccessModule(module, isActive ? companyWideRoles : roles);
+  const canEdit = companyWideRoles.some((role) => ["admin", "fiscal", "compras"].includes(role));
+  const canImport = companyWideRoles.some((role) => ["admin", "fiscal"].includes(role));
+  if (isActive && allowed) {
+    return (
+      <div className="mx-auto grid max-w-7xl gap-6">
+        <header>
+          <h1 className="font-display text-2xl font-semibold tracking-tight">{module.title}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{module.description}</p>
+        </header>
+        {module.slug === "fornecedores" && (
+          <SuppliersPanel key={company.id} companyId={company.id} canEdit={canEdit} />
+        )}
+        {module.slug === "produtos" && (
+          <ProductsPanel key={company.id} companyId={company.id} canEdit={canEdit} />
+        )}
+        {module.slug === "documentos-fiscais" && (
+          <DocumentsPanel key={company.id} companyId={company.id} canImport={canImport} />
+        )}
+        {module.slug === "inteligencia-tributaria" && (
+          <TaxEvidencePanel key={company.id} companyId={company.id} />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto grid max-w-3xl gap-6">
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="font-display text-2xl font-semibold tracking-tight">{module.title}</h1>
-        <Badge variant="warning">Em desenvolvimento</Badge>
+        {!isActive && <Badge variant="warning">Em desenvolvimento</Badge>}
       </header>
       <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center">
         {allowed ? (

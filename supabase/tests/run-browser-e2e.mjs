@@ -322,6 +322,96 @@ try {
   await admin.page.screenshot({ path: join(resultsDir, "desktop-dashboard.png") });
   pass("login, deliberate tenant selection and desktop dashboard layout");
 
+  // Real authenticated P1 workflow, synthetic XML only.
+  await admin.page.getByRole("link", { name: "Fornecedores", exact: true }).click();
+  await button(admin.page, "Novo fornecedor").click();
+  let fiscalDialog = admin.page.getByRole("dialog");
+  await fiscalDialog.getByLabel("CNPJ", { exact: true }).fill(cnpj("112223330001"));
+  await fiscalDialog
+    .getByLabel("Razão social", { exact: true })
+    .fill("Fornecedor fiscal sintético");
+  await button(fiscalDialog, "Salvar fornecedor").click();
+  await hidden(fiscalDialog);
+  await visible(admin.page.getByText("Fornecedor fiscal sintético", { exact: true }));
+  await admin.page.getByRole("link", { name: "Produtos", exact: true }).click();
+  await button(admin.page, "Novo produto").click();
+  fiscalDialog = admin.page.getByRole("dialog");
+  await fiscalDialog.getByLabel("Código interno (SKU)", { exact: true }).fill("P1-SKU");
+  await fiscalDialog.getByLabel("Descrição", { exact: true }).fill("Produto fiscal sintético");
+  await fiscalDialog.getByLabel("NCM (8 dígitos)", { exact: true }).fill("25232910");
+  await button(fiscalDialog, "Salvar produto").click();
+  await hidden(fiscalDialog);
+  await visible(admin.page.getByText("Produto fiscal sintético", { exact: true }));
+  pass("P1 supplier and product catalogs persist through real UI and RLS");
+
+  const now = new Date();
+  const period = now.toISOString().slice(0, 7);
+  const keyPrefix =
+    "43" +
+    period.slice(2, 4) +
+    period.slice(5, 7) +
+    cnpj("112223330001") +
+    "55001000000001112345678";
+  const remainder =
+    [...keyPrefix]
+      .reverse()
+      .reduce((sum, d, i) => sum + (d.charCodeAt(0) - 48) * (2 + (i % 8)), 0) % 11;
+  const accessKey = keyPrefix + (remainder < 2 ? 0 : 11 - remainder);
+  const xml =
+    '<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe><infNFe Id="NFe' +
+    accessKey +
+    '" versao="4.00">' +
+    "<ide><cUF>43</cUF><cNF>12345678</cNF><mod>55</mod><serie>1</serie><nNF>1</nNF><dhEmi>" +
+    period +
+    "-01T10:00:00-03:00</dhEmi><tpEmis>1</tpEmis><cDV>" +
+    accessKey.at(-1) +
+    "</cDV><tpAmb>1</tpAmb></ide>" +
+    "<emit><CNPJ>" +
+    cnpj("112223330001") +
+    "</CNPJ><xNome>Fornecedor fiscal sintético</xNome></emit><dest><CNPJ>" +
+    cnpj("987654320001") +
+    "</CNPJ></dest>" +
+    '<det nItem="1"><prod><cProd>F-1</cProd><xProd>Item XML sintético</xProd><NCM>25232910</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>10.1500000000</vUnCom><vProd>20.30</vProd></prod><imposto/></det>' +
+    "<total><ICMSTot><vProd>20.30</vProd><vNF>20.30</vNF><vICMS>0.10</vICMS><vPIS>0.00</vPIS></ICMSTot></total></infNFe></NFe><protNFe><infProt><tpAmb>1</tpAmb><chNFe>" +
+    accessKey +
+    "</chNFe><nProt>123456789012345</nProt><cStat>100</cStat></infProt></protNFe></nfeProc>";
+  await admin.page.getByRole("link", { name: "Documentos Fiscais", exact: true }).click();
+  await admin.page.getByLabel("Competência de emissão").fill(period);
+  await button(admin.page, "Importar XML").click();
+  fiscalDialog = admin.page.getByRole("dialog");
+  await fiscalDialog.getByLabel("Arquivos XML").setInputFiles([
+    { name: "fixture.xml", mimeType: "text/xml", buffer: Buffer.from(xml) },
+    { name: "same.xml", mimeType: "text/xml", buffer: Buffer.from(xml) },
+    {
+      name: "wrong-tenant.xml",
+      mimeType: "text/xml",
+      buffer: Buffer.from(
+        xml.replace("<dest><CNPJ>" + cnpj("987654320001"), "<dest><CNPJ>" + cnpj("876543210001")),
+      ),
+    },
+  ]);
+  await button(fiscalDialog, "Importar arquivos").click();
+  await visible(fiscalDialog.getByText("Importada", { exact: true }));
+  await visible(fiscalDialog.getByText("Já importada (idêntica)", { exact: true }));
+  await visible(fiscalDialog.getByText(/destinatário não pertence à empresa/));
+  await button(fiscalDialog, "Fechar").click();
+  await hidden(fiscalDialog);
+  await button(admin.page, "Ver NF-e 1").click();
+  await visible(admin.page.getByText("Item XML sintético", { exact: true }));
+  await admin.page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await admin.page.getByRole("link", { name: "Inteligência Tributária", exact: true }).click();
+  await admin.page.getByLabel("Competência de emissão").fill(period);
+  await visible(admin.page.getByText("R$ 20,30", { exact: true }));
+  await visible(admin.page.getByText("R$ 0,10", { exact: true }));
+  await visible(admin.page.getByText("R$ 0,00", { exact: true }));
+  const [fiscalRows] =
+    await db`select count(*)::integer as n from public.fiscal_documents where company_id=${companyA}`;
+  assert.equal(fiscalRows.n, 1);
+  await admin.page.screenshot({ path: join(resultsDir, "fiscal-evidence.png") });
+  pass(
+    "P1 real XML import, duplicate and mismatched tenant rejection, item detail and exact declared tax evidence",
+  );
+
   await settings(admin.page);
   await visible(heading(admin.page, "Cadastro da empresa"));
   await admin.page.getByLabel("Cidade", { exact: true }).fill("Cidade de homologação");
@@ -372,10 +462,11 @@ try {
   await member.page.goto(app + "/modulos/conciliacao");
   await visible(member.page.getByText("Seu perfil não acessa este módulo", { exact: true }));
   await member.page.goto(app + "/modulos/fornecedores");
-  await visible(member.page.getByText("Módulo planejado para as próximas fases", { exact: true }));
-  pass(
-    "read-only company settings, restricted direct module URL and no simulated module functionality",
-  );
+  await visible(heading(member.page, "Fornecedores"));
+  await visible(button(member.page, "Novo fornecedor"));
+  await member.page.goto(app + "/modulos/documentos-fiscais");
+  await visible(member.page.getByText("Seu perfil não acessa este módulo", { exact: true }));
+  pass("read-only company settings, restricted direct fiscal URL and purchasing catalog access");
 
   await member.page.goto(app + "/dashboard");
   await visible(heading(member.page, "Dashboard Executivo"));

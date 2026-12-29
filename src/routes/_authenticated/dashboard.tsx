@@ -14,6 +14,8 @@ import { KpiCard } from "@/features/dashboard/kpi-card";
 import { AlertsPanel } from "@/features/dashboard/alerts-panel";
 import { ActivityFeed } from "@/features/dashboard/activity-feed";
 import { useCurrentMembership } from "@/features/company/membership-context";
+import { useFiscalCounts } from "@/features/fiscal/use-fiscal";
+import { canAccessModule, findModule } from "@/domain/modules";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({
@@ -45,7 +47,12 @@ const KPIS = [
 ] as const;
 
 function DashboardPage() {
-  const { company, roles } = useCurrentMembership();
+  const { company, roles, companyWideRoles } = useCurrentMembership();
+  const fiscalModules = ["fornecedores", "produtos", "documentos-fiscais"];
+  const canCount = fiscalModules.map((slug) =>
+    canAccessModule(findModule(slug)!, companyWideRoles),
+  );
+  const counts = useFiscalCounts(company.id, canCount);
   const canAudit = roles.some((r) => r === "admin" || r === "diretoria" || r === "auditor");
 
   return (
@@ -55,15 +62,34 @@ function DashboardPage() {
           Dashboard Executivo
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Nenhum dado foi importado ainda. Os indicadores serão preenchidos à medida que os módulos
-          forem ativados.
+          Indicadores da base fiscal e operacional da empresa selecionada.
         </p>
       </header>
 
       <section aria-label="Indicadores" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {KPIS.map((k) => (
-          <KpiCard key={k.label} label={k.label} icon={k.icon} value={null} hint={NO_DATA} />
-        ))}
+        {KPIS.map((k, i) => {
+          const source = i >= 1 && i <= 3 ? counts[i - 1] : undefined;
+          const value = source?.data ?? null;
+          return (
+            <KpiCard
+              key={k.label}
+              label={k.label}
+              icon={k.icon}
+              value={value}
+              hint={
+                source
+                  ? source.isError
+                    ? "Base indisponível"
+                    : !canCount[i - 1]
+                      ? "Sem permissão"
+                      : source.isPending
+                        ? "Carregando…"
+                        : "Base fiscal"
+                  : NO_DATA
+              }
+            />
+          );
+        })}
       </section>
 
       <div className="grid gap-6 lg:grid-cols-2">

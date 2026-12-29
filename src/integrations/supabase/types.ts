@@ -1,5 +1,81 @@
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
+type FiscalCatalogBase = {
+  id: string;
+  company_id: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+type FiscalSupplierRow = FiscalCatalogBase & {
+  cnpj: string;
+  legal_name: string;
+  trade_name: string | null;
+  state: string;
+};
+type FiscalProductRow = FiscalCatalogBase & {
+  sku: string;
+  description: string;
+  unit: string;
+  ncm: string | null;
+  cest: string | null;
+};
+type FiscalDocumentRow = {
+  id: string;
+  company_id: string;
+  access_key: string;
+  issued_at: string;
+  issue_date: string;
+  series: string;
+  number: string;
+  issuer_cnpj: string;
+  issuer_name: string;
+  recipient_cnpj: string;
+  protocol: string;
+  status_code: string;
+  invoice_total: number;
+  product_total: number;
+  invoice_total_rtc: number | null;
+  freight: number | null;
+  discount: number | null;
+  icms: number | null;
+  icms_st: number | null;
+  ipi: number | null;
+  pis: number | null;
+  cofins: number | null;
+  ibs: number | null;
+  cbs: number | null;
+  item_count: number;
+  source_sha256: string;
+  imported_by: string;
+  created_at: string;
+};
+type FiscalItemRow = {
+  company_id: string;
+  document_id: string;
+  line: number;
+  supplier_code: string;
+  description: string;
+  ncm: string;
+  cest: string | null;
+  cfop: string;
+  unit: string;
+  quantity: number;
+  unit_price: number;
+  product_total: number;
+  icms_code: string | null;
+  pis_code: string | null;
+  cofins_code: string | null;
+  ibs_cbs_code: string | null;
+  tax_class: string | null;
+};
+type FiscalCatalogTable<Row extends FiscalCatalogBase> = {
+  Row: Row;
+  Insert: Omit<Row, "id" | "created_at" | "updated_at">;
+  Update: Partial<Omit<Row, "company_id" | "id" | "created_at" | "updated_at">>;
+  Relationships: [];
+};
+
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
@@ -8,6 +84,22 @@ export type Database = {
   };
   public: {
     Tables: {
+      fiscal_suppliers: FiscalCatalogTable<FiscalSupplierRow>;
+      fiscal_products: FiscalCatalogTable<FiscalProductRow>;
+      fiscal_documents: { Row: FiscalDocumentRow; Insert: never; Update: never; Relationships: [] };
+      fiscal_document_items: {
+        Row: FiscalItemRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      fiscal_document_sources: {
+        Row: { company_id: string; document_id: string; xml_text: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+
       audit_logs: {
         Row: {
           action: string;
@@ -259,6 +351,13 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      can_import_fiscal_nfe: { Args: { _company_id: string }; Returns: boolean };
+      import_fiscal_nfe: {
+        Args: { _company_id: string; _actor_id: string; _xml: string; _data: Json };
+        Returns: Json;
+      };
+      fiscal_document_summary: { Args: { _company_id: string; _period: string }; Returns: Json };
+
       can_provision_company_member: { Args: { _company_id: string }; Returns: boolean };
       can_provision_company_member_v2: { Args: { _company_id: string }; Returns: boolean };
       replace_company_member_roles: {

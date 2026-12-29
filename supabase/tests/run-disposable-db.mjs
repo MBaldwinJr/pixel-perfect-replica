@@ -45,7 +45,7 @@ try {
     await sql.begin((tx) => tx.unsafe(text).simple());
     console.log(`OK migration ${migration}`);
   }
-  for (const suite of ["rls_isolation.sql", "p0_membership.sql"]) {
+  for (const suite of ["rls_isolation.sql", "p0_membership.sql", "fiscal_foundation.sql"]) {
     await sql.unsafe(await read(`supabase/tests/${suite}`)).simple();
     console.log(`OK suite ${suite}`);
   }

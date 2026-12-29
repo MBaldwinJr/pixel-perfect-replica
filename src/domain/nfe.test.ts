@@ -1,0 +1,144 @@
+import { describe, it, expect } from "vitest";
+import { parseIncomingNfe } from "./nfe";
+import {
+  formatBRL,
+  isFiscalCnpj,
+  isNfeAccessKey,
+  productSchema,
+  supplierSchema,
+} from "./fiscal-schema";
+
+// Synthetic NF-e fixture; no signature, no real fiscal document or taxpayer data.
+function digit(value: string): number {
+  const weighted = [...value]
+    .reverse()
+    .reduce((sum, c, index) => sum + (c.charCodeAt(0) - 48) * (2 + (index % 8)), 0);
+  return weighted % 11 < 2 ? 0 : 11 - (weighted % 11);
+}
+const issuer = "11222333000181";
+const recipient = "12345678000195";
+const base = "432612" + issuer + "55001000000001112345678";
+const key = base + digit(base);
+const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe><infNFe Id="NFe${key}" versao="4.00">
+<ide><cUF>43</cUF><cNF>12345678</cNF><mod>55</mod><serie>1</serie><nNF>1</nNF><dhEmi>2026-12-01T10:10:00-03:00</dhEmi><tpEmis>1</tpEmis><cDV>${key.at(-1)}</cDV><tpAmb>1</tpAmb></ide>
+<emit><CNPJ>${issuer}</CNPJ><xNome>Fornecedor fictício &amp; Cia</xNome></emit>
+<dest><CNPJ>${recipient}</CNPJ></dest>
+<det nItem="1"><prod><cProd>ABC</cProd><xProd>Cimento fictício</xProd><NCM>25232910</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>10.1500000000</vUnCom><vProd>20.30</vProd></prod><imposto><ICMS><ICMS00><CST>00</CST></ICMS00></ICMS><PIS><PISAliq><CST>01</CST></PISAliq></PIS><COFINS><COFINSAliq><CST>01</CST></COFINSAliq></COFINS><IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib></IBSCBS></imposto></det>
+<total><ICMSTot><vProd>20.30</vProd><vNF>20.30</vNF><vICMS>0.00</vICMS><vPIS>0.12</vPIS></ICMSTot><IBSCBSTot><gIBS><vIBS>0.10</vIBS></gIBS><gCBS><vCBS>0.20</vCBS></gCBS></IBSCBSTot><vNFTot>20.60</vNFTot></total>
+</infNFe></NFe><protNFe><infProt><tpAmb>1</tpAmb><chNFe>${key}</chNFe><nProt>123456789012345</nProt><cStat>100</cStat></infProt></protNFe></nfeProc>`;
+
+describe("fiscal identity and exact display", () => {
+  it("accepts numeric and alphanumeric CNPJ check digits", () => {
+    expect(isFiscalCnpj("11.222.333/0001-81")).toBe(true);
+    const prefix = "12ABC34501DE";
+    const first = digit(prefix);
+    const alpha = prefix + first + digit(prefix + first);
+    expect(isFiscalCnpj(alpha)).toBe(true);
+    expect(isFiscalCnpj(alpha.slice(0, -1) + ((Number(alpha.at(-1)) + 1) % 10))).toBe(false);
+    expect(isFiscalCnpj("11111111111111")).toBe(false);
+    expect(isNfeAccessKey(key)).toBe(true);
+  });
+  it("normalizes supplier and unclassified product data", () => {
+    expect(
+      supplierSchema.parse({
+        cnpj: "11.222.333/0001-81",
+        legal_name: " Fornecedor ",
+        trade_name: "",
+        state: "RS",
+        active: true,
+      }).cnpj,
+    ).toBe(issuer);
+    const product = {
+      sku: " A ",
+      description: "Produto teste",
+      unit: "un",
+      ncm: "",
+      cest: "",
+      active: true,
+    };
+    expect(productSchema.parse(product)).toMatchObject({
+      sku: "A",
+      unit: "UN",
+      ncm: null,
+      cest: null,
+    });
+    expect(productSchema.safeParse({ ...product, ncm: "123" }).success).toBe(false);
+    expect(productSchema.safeParse({ ...product, cest: "123" }).success).toBe(false);
+  });
+  it("preserves missing values and exact cents including large sums", () => {
+    expect(formatBRL(null)).toBe("—");
+    expect(formatBRL("0.00")).toBe("R$ 0,00");
+    expect(formatBRL("999999999999999999.99")).toBe("R$ 999.999.999.999.999.999,99");
+  });
+});
+describe("NF-e documentary parser", () => {
+  it("extracts only declared decimal strings, RTC fields and item classification", () => {
+    const parsed = parseIncomingNfe(xml);
+    expect(parsed).toMatchObject({
+      access_key: key,
+      issuer_name: "Fornecedor fictício & Cia",
+      issue_date: "2026-12-01",
+      invoice_total: "20.30",
+      invoice_total_rtc: "20.60",
+      icms: "0.00",
+      pis: "0.12",
+      cofins: null,
+      ibs: "0.10",
+      cbs: "0.20",
+    });
+    expect(parsed.items[0]).toMatchObject({
+      line: 1,
+      quantity: "2.0000",
+      unit_price: "10.1500000000",
+      ncm: "25232910",
+      icms_code: "00",
+      tax_class: "000001",
+    });
+  });
+  it("supports namespace prefixes, preserving semantic fields", () => {
+    const prefixed = xml
+      .replace(
+        'xmlns="http://www.portalfiscal.inf.br/nfe"',
+        'xmlns:n="http://www.portalfiscal.inf.br/nfe"',
+      )
+      .replace(/<(\/?)([A-Za-z][A-Za-z0-9]*)(?=[\s>])/g, "<$1n:$2");
+    expect(parseIncomingNfe(prefixed).access_key).toBe(key);
+  });
+  it.each([
+    [
+      "wrong namespace",
+      xml.replace("http://www.portalfiscal.inf.br/nfe", "https://example.invalid"),
+    ],
+    ["wrong protocol", xml.replace("<chNFe>" + key, "<chNFe>" + key.slice(0, -1) + "9")],
+    ["homologation", xml.replaceAll("<tpAmb>1", "<tpAmb>2")],
+    ["NFC-e", xml.replace("<mod>55", "<mod>65")],
+    ["denied status", xml.replace("<cStat>100", "<cStat>101")],
+    ["incorrect number", xml.replace("<nNF>1", "<nNF>2")],
+    ["invalid amount", xml.replace("<vNF>20.30", "<vNF>1e9")],
+    ["invalid date", xml.replace("2026-12-01", "2026-02-30")],
+    ["duplicate field", xml.replace("<vNF>20.30</vNF>", "<vNF>20.30</vNF><vNF>99.00</vNF>")],
+    [
+      "duplicate item",
+      xml.replace("</det>", "</det>" + xml.slice(xml.indexOf("<det"), xml.indexOf("</det>") + 6)),
+    ],
+    [
+      "DTD",
+      xml.replace(
+        "<nfeProc",
+        '<!DOCTYPE nfeProc [<!ENTITY external SYSTEM "file:///etc/passwd">]><nfeProc',
+      ),
+    ],
+    ["oversize", xml + " ".repeat(2 * 1024 * 1024)],
+    ["malformed", xml.slice(0, -10)],
+  ])("rejects %s", (_name, input) => {
+    expect(() => parseIncomingNfe(input)).toThrow();
+  });
+  it("does not turn absent RTC groups into zero", () => {
+    const parsed = parseIncomingNfe(
+      xml.replace(/<IBSCBSTot>.*?<\/IBSCBSTot>/, "").replace("<vNFTot>20.60</vNFTot>", ""),
+    );
+    expect(parsed.ibs).toBeNull();
+    expect(parsed.invoice_total_rtc).toBeNull();
+  });
+});
