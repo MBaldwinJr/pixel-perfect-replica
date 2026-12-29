@@ -1,0 +1,74 @@
+import {
+  agneImportSchema,
+  MAX_AGNE_PDF_BYTES,
+  MAX_AGNE_PAGES,
+  MAX_AGNE_ROWS,
+  MAX_AGNE_PAYLOAD_BYTES,
+  parseAgnePage,
+  type AgneProductInput,
+} from "@/domain/agne-catalog";
+
+export async function readAgneReport(
+  file: File,
+  companyId: string,
+  onProgress: (done: number, total: number) => void,
+) {
+  if (file.size < 1 || file.size > MAX_AGNE_PDF_BYTES)
+    throw new Error("Selecione um PDF de até 20 MiB.");
+  const [pdfjs, { default: workerUrl }] = await Promise.all([
+    import("pdfjs-dist"),
+    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+  ]);
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const buffer = await file.arrayBuffer();
+  const sourceHash = Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(buffer),
+    stopAtErrors: true,
+    disableFontFace: true,
+    useSystemFonts: false,
+  });
+  try {
+    const doc = await task.promise;
+    if (doc.numPages < 1 || doc.numPages > MAX_AGNE_PAGES)
+      throw new Error("Relatório deve ter de 1 a 400 páginas.");
+    const rows: AgneProductInput[] = [];
+    let reportCompany = "";
+    onProgress(0, doc.numPages);
+    for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
+      const page = await doc.getPage(pageNo);
+      const { items } = await page.getTextContent();
+      const parsed = parseAgnePage(
+        items.flatMap((i) =>
+          "str" in i
+            ? [{ text: i.str, x: i.transform[4], y: i.transform[5], end: i.transform[4] + i.width }]
+            : [],
+        ),
+        pageNo,
+        page.view[2] - page.view[0],
+        page.view[3] - page.view[1],
+      );
+      if (reportCompany && reportCompany !== parsed.company)
+        throw new Error("Identificação da empresa mudou entre as páginas.");
+      reportCompany = parsed.company;
+      rows.push(...parsed.rows);
+      if (rows.length > MAX_AGNE_ROWS) throw new Error("Limite de 20 mil produtos excedido.");
+      page.cleanup();
+      onProgress(pageNo, doc.numPages);
+    }
+    if (new TextEncoder().encode(JSON.stringify(rows)).length > MAX_AGNE_PAYLOAD_BYTES)
+      throw new Error("Relatório excede limite de dados.");
+    return agneImportSchema.parse({
+      companyId,
+      sourceHash,
+      reportCompany,
+      pageCount: doc.numPages,
+      rows,
+    });
+  } finally {
+    await task.destroy();
+  }
+}

@@ -127,6 +127,40 @@ select pg_temp.expect_state('anonymous cannot read issued summary',$q$select pub
 select pg_temp.expect_state('anonymous cannot read summary',$q$select public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-01')$q$,'42501');
 reset role;
 
+
+-- AGNE immutable snapshot and tenant isolation; synthetic product records only.
+insert into auth.users(id,email) values ('31000000-0000-4000-8000-000000000005','p1-commercial@test.invalid');
+insert into public.user_roles(company_id,user_id,role) values ('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000005','comercial');
+create temp table agne_fixture(data jsonb);
+grant select on agne_fixture to service_role;
+insert into agne_fixture values ('[{"sku":"001","barcode":null,"description":"Synthetic product","ncm":"00000000","cest":null,"st_flag":"N","icms_rate":"17.00","mva_rate":"0.00","base_reduction":"0.00","last_purchase":"1.20","real_cost":"-0.01","sale_price":"2.30","source_page":1}]');
+set local role service_role;
+insert into results select 'AGNE import first snapshot',(public.import_agne_product_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'Synthetic report',1,(select data from agne_fixture))->>'outcome')='imported';
+insert into results select 'AGNE identical retry idempotent',(public.import_agne_product_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'Synthetic report',1,(select data from agne_fixture))->>'outcome')='duplicate';
+select pg_temp.expect_state('AGNE different content same source hash rejected',$q$select public.import_agne_product_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'Changed report',1,(select data from agne_fixture))$q$,'23505');
+select pg_temp.expect_state('AGNE duplicate SKU rolls back entire batch',$q$select public.import_agne_product_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'Synthetic report',1,(select data||data from agne_fixture))$q$,'23505');
+select pg_temp.expect_state('AGNE excessive decimal scale rejected',$q$select public.import_agne_product_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'Synthetic report',1,(select jsonb_set(data,'{0,real_cost}','"0.001"') from agne_fixture))$q$,'22023');
+select pg_temp.expect_state('AGNE other tenant actor denied',$q$select public.import_agne_product_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000003',repeat('b',64),'Synthetic report',1,(select data from agne_fixture))$q$,'42501');
+select pg_temp.expect_state('AGNE auditor import denied',$q$select public.import_agne_product_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000002',repeat('b',64),'Synthetic report',1,(select data from agne_fixture))$q$,'42501');
+insert into results select 'AGNE snapshots atomic and signed costs retained',(select count(*) from public.fiscal_erp_product_imports)=1 and (select count(*) from public.fiscal_erp_product_rows where sku='001' and real_cost=-0.01 and cest is null)=1;
+reset role;
+insert into results select 'AGNE auditable import and manual catalog intact',(select count(*) from public.audit_logs where entity='fiscal_erp_product_imports')=1 and (select count(*) from public.fiscal_products)=1;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into results select 'AGNE admin reads snapshot',(select count(*) from public.fiscal_erp_product_rows)=1;
+select pg_temp.expect_state('AGNE browser cannot call privileged RPC',$q$select public.import_agne_product_report(null,null,null,null,null,null)$q$,'42501');
+select pg_temp.expect_state('AGNE browser cannot mutate rows',$q$update public.fiscal_erp_product_rows set real_cost=0$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+insert into results select 'AGNE auditor can read rows',(select count(*) from public.fiscal_erp_product_rows)=1;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+insert into results select 'AGNE other tenant sees no rows or snapshots',(select count(*) from public.fiscal_erp_product_rows)=0 and (select count(*) from public.fiscal_erp_product_imports)=0;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000005","role":"authenticated"}',true);
+insert into results select 'AGNE commercial profile cannot read costs',(select count(*) from public.fiscal_erp_product_rows)=0;
+reset role;
+set local role anon;
+select pg_temp.expect_state('AGNE anonymous cannot read rows',$q$select * from public.fiscal_erp_product_rows$q$,'42501');
+reset role;
+
 do $$
 declare r record;
 begin

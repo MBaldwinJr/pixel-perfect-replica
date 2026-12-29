@@ -77,6 +77,34 @@ type FiscalItemRow = {
   ibs_cbs_code: string | null;
   tax_class: string | null;
 };
+type AgneImportRow = {
+  id: string;
+  company_id: string;
+  report_company: string;
+  page_count: number;
+  row_count: number;
+  source_sha256: string;
+  rows_digest: string;
+  imported_by: string;
+  imported_at: string;
+};
+type AgneProductRow = {
+  company_id: string;
+  import_id: string;
+  sku: string;
+  barcode: string | null;
+  description: string;
+  ncm: string;
+  cest: string | null;
+  st_flag: "S" | "N";
+  icms_rate: number;
+  mva_rate: number;
+  base_reduction: number;
+  last_purchase: number;
+  real_cost: number;
+  sale_price: number;
+  source_page: number;
+};
 type FiscalCatalogTable<Row extends FiscalCatalogBase> = {
   Row: Row;
   Insert: Omit<Row, "id" | "created_at" | "updated_at">;
@@ -94,6 +122,18 @@ export type Database = {
     Tables: {
       fiscal_suppliers: FiscalCatalogTable<FiscalSupplierRow>;
       fiscal_products: FiscalCatalogTable<FiscalProductRow>;
+      fiscal_erp_product_imports: {
+        Row: AgneImportRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      fiscal_erp_product_rows: {
+        Row: AgneProductRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       fiscal_documents: { Row: FiscalDocumentRow; Insert: never; Update: never; Relationships: [] };
       fiscal_document_items: {
         Row: FiscalItemRow;
@@ -359,6 +399,17 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      import_agne_product_report: {
+        Args: {
+          _company_id: string;
+          _actor_id: string;
+          _source_hash: string;
+          _report_company: string;
+          _page_count: number;
+          _rows: Json;
+        };
+        Returns: Json;
+      };
       can_import_fiscal_nfe: { Args: { _company_id: string }; Returns: boolean };
       import_fiscal_nfe: {
         Args: { _company_id: string; _actor_id: string; _xml: string; _data: Json };

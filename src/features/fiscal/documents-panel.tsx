@@ -1,3 +1,4 @@
+import { AgneNfeComparison } from "./agne-nfe-comparison";
 import { useState, type ChangeEvent } from "react";
 import { FileUp, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -219,6 +220,9 @@ function DocumentDetail({
               <Metric key={field} label={label + " declarado"} value={doc[field]} />
             ))}
           </div>
+          {doc.direction === "issued" && items.data && (
+            <AgneNfeComparison companyId={doc.company_id} items={items.data} />
+          )}
           <h3 className="font-medium">Itens da NF-e ({doc.item_count})</h3>
           <p className="text-xs text-muted-foreground">
             Crédito ICMS SN: valores declarados pelo emitente, sem validação do direito ao

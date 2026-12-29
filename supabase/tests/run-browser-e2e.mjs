@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import postgres from "postgres";
+import { syntheticAgnePdf } from "./agne-fixture.mjs";
 
 assert.equal(process.env.CI, "true");
 assert.equal(process.env.PGHOST, "127.0.0.1");
@@ -343,6 +344,28 @@ try {
   await hidden(fiscalDialog);
   await visible(admin.page.getByText("Produto fiscal sintético", { exact: true }));
   pass("P1 supplier and product catalogs persist through real UI and RLS");
+
+  // Real PDF.js worker, preview, explicit tenant confirmation, and atomic RPC.
+  await tab(admin.page, "Catálogo AGNE").click();
+  const syntheticReport = {
+    name: "synthetic-agne.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgnePdf(),
+  };
+  await admin.page.getByLabel("Arquivo PDF").setInputFiles(syntheticReport);
+  await visible(admin.page.getByText("Empresa no relatório: Empresa sintética", { exact: true }));
+  const confirmAgne = button(admin.page, "Confirmar importação AGNE");
+  assert.ok(await confirmAgne.isDisabled());
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmAgne.click();
+  await visible(admin.page.getByText("1 produtos registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto AGNE sintético", { exact: true }));
+  await admin.page.getByLabel("Arquivo PDF").setInputFiles(syntheticReport);
+  await visible(admin.page.getByText("Empresa no relatório: Empresa sintética", { exact: true }));
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmAgne.click();
+  await visible(admin.page.getByText("Relatório já registrado (idêntico).", { exact: true }));
+  pass("AGNE PDF worker preview, signed cost snapshot, explicit confirmation and idempotent retry");
 
   const now = new Date();
   const period = now.toISOString().slice(0, 7);

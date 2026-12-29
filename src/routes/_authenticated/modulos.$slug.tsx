@@ -5,6 +5,8 @@ import { canAccessModule, findModule } from "@/domain/modules";
 import { useCurrentMembership } from "@/features/company/membership-context";
 import { SuppliersPanel, ProductsPanel } from "@/features/fiscal/catalog-panels";
 import { DocumentsPanel } from "@/features/fiscal/documents-panel";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { AgneCatalogPanel } from "@/features/fiscal/agne-catalog-panel";
 import { TaxEvidencePanel } from "@/features/fiscal/tax-evidence-panel";
 
 export const Route = createFileRoute("/_authenticated/modulos/$slug")({
@@ -37,6 +39,9 @@ function PlannedModulePage() {
   const allowed = canAccessModule(module, isActive ? companyWideRoles : roles);
   const canEdit = companyWideRoles.some((role) => ["admin", "fiscal", "compras"].includes(role));
   const canImport = companyWideRoles.some((role) => ["admin", "fiscal"].includes(role));
+  const canReadAgne = companyWideRoles.some((role) =>
+    ["admin", "diretoria", "fiscal", "compras", "auditor"].includes(role),
+  );
   if (isActive && allowed) {
     return (
       <div className="mx-auto grid max-w-7xl gap-6">
@@ -47,9 +52,27 @@ function PlannedModulePage() {
         {module.slug === "fornecedores" && (
           <SuppliersPanel key={company.id} companyId={company.id} canEdit={canEdit} />
         )}
-        {module.slug === "produtos" && (
-          <ProductsPanel key={company.id} companyId={company.id} canEdit={canEdit} />
-        )}
+        {module.slug === "produtos" &&
+          (canReadAgne ? (
+            <Tabs key={company.id} defaultValue="manual">
+              <TabsList>
+                <TabsTrigger value="manual">Cadastro manual</TabsTrigger>
+                <TabsTrigger value="agne">Catálogo AGNE</TabsTrigger>
+              </TabsList>
+              <TabsContent value="manual">
+                <ProductsPanel companyId={company.id} canEdit={canEdit} />
+              </TabsContent>
+              <TabsContent value="agne">
+                <AgneCatalogPanel
+                  companyId={company.id}
+                  companyName={company.legal_name}
+                  canImport={canImport}
+                />
+              </TabsContent>
+            </Tabs>
+          ) : (
+            <ProductsPanel key={company.id} companyId={company.id} canEdit={canEdit} />
+          ))}
         {module.slug === "documentos-fiscais" && (
           <DocumentsPanel key={company.id} companyId={company.id} canImport={canImport} />
         )}
