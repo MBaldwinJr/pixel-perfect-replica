@@ -64,6 +64,13 @@
       "when": 1798565669856,
       "tag": "0009_fiscal_issued_nfe",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798567608657,
+      "tag": "0010_fiscal_sn_credit_evidence",
+      "breakpoints": true
     }
   ]
 }

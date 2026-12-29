@@ -194,7 +194,8 @@ function DocumentDetail({
               {doc.recipient_kind === "CPF" ? "Pessoa física (CPF protegido)" : doc.recipient_cnpj}
             </div>
             <div>
-              Protocolo declarado: {doc.protocol} · cStat {doc.status_code}
+              Protocolo declarado: {doc.protocol} · cStat {doc.status_code} · CRT do emitente:{" "}
+              {doc.issuer_crt ?? "Não registrado"}
             </div>
             <div>
               {doc.direction === "received" ? "Recebida" : "Emitida"} · tpNF (emitente):{" "}
@@ -213,11 +214,16 @@ function DocumentDetail({
             <Metric label="vNFTot (RTC)" value={doc.invoice_total_rtc} />
             <Metric label="Produtos" value={doc.product_total} />
             <Metric label="Frete" value={doc.freight} />
+            <Metric label="Desconto declarado" value={doc.discount} />
             {TAX_FIELDS.map(([field, label]) => (
               <Metric key={field} label={label + " declarado"} value={doc[field]} />
             ))}
           </div>
           <h3 className="font-medium">Itens da NF-e ({doc.item_count})</h3>
+          <p className="text-xs text-muted-foreground">
+            Crédito ICMS SN: valores declarados pelo emitente, sem validação do direito ao
+            aproveitamento.
+          </p>
           {items.isPending ? (
             <EmptyState>Carregando itens…</EmptyState>
           ) : items.error ? (
@@ -231,11 +237,12 @@ function DocumentDetail({
                     <TableHead>Descrição / código do emitente</TableHead>
                     <TableHead>NCM / CEST</TableHead>
                     <TableHead>CFOP</TableHead>
-                    <TableHead>CST ICMS</TableHead>
+                    <TableHead>CST / CSOSN e origem</TableHead>
                     <TableHead>CST PIS/COFINS</TableHead>
                     <TableHead>IBS/CBS</TableHead>
                     <TableHead>Qtd.</TableHead>
-                    <TableHead className="text-right">vProd</TableHead>
+                    <TableHead className="text-right">vProd / desconto</TableHead>
+                    <TableHead className="text-right">Crédito ICMS SN declarado</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -251,7 +258,12 @@ function DocumentDetail({
                         <div className="text-xs">{item.cest ?? "—"}</div>
                       </TableCell>
                       <TableCell>{item.cfop}</TableCell>
-                      <TableCell>{item.icms_code ?? "—"}</TableCell>
+                      <TableCell>
+                        {item.icms_code ?? "—"}
+                        <div className="text-xs text-muted-foreground">
+                          Origem: {item.icms_origin ?? "—"}
+                        </div>
+                      </TableCell>
                       <TableCell>
                         {item.pis_code ?? "—"} / {item.cofins_code ?? "—"}
                       </TableCell>
@@ -264,6 +276,19 @@ function DocumentDetail({
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">
                         {formatBRL(item.product_total)}
+                        <div className="text-xs text-muted-foreground">
+                          {formatBRL(item.product_discount)}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        {formatBRL(item.sn_credit_amount)}
+                        <div className="text-xs text-muted-foreground">
+                          {item.sn_credit_rate === null
+                            ? "—"
+                            : item.sn_credit_rate.toLocaleString("pt-BR", {
+                                maximumFractionDigits: 4,
+                              }) + "%"}
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}

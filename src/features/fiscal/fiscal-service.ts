@@ -117,6 +117,7 @@ const summarySchema = z.object({
   invoice_total: z.string().nullable(),
   invoice_total_rtc: z.string().nullable(),
   rtc_coverage: z.number().int().nonnegative(),
+  sn_credit: taxEvidence.extend({ items: z.number().int().nonnegative() }),
   taxes: z.object({
     icms: taxEvidence,
     icms_st: taxEvidence,

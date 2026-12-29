@@ -58,20 +58,22 @@ grant select on payload to service_role;
 insert into payload values ('{
  "access_key":"43261211222333000181550010000000011123456780",
  "issued_at":"2026-12-01T10:00:00-03:00","issue_date":"2026-12-01","series":"1","number":"1",
- "issuer_cnpj":"11222333000181","issuer_name":"P1 synthetic supplier","recipient_cnpj":"12345678000195",
+ "issuer_cnpj":"11222333000181","issuer_name":"P1 synthetic supplier","issuer_crt":"1","recipient_cnpj":"12345678000195",
  "protocol":"123456789012345","status_code":"100","invoice_total":"20.30","product_total":"20.30","icms":"0.10","pis":"0.00",
- "items":[{"line":1,"supplier_code":"SKU-F","description":"P1 sample","ncm":"25232910","cfop":"5102","unit":"UN","quantity":"2.0000","unit_price":"10.1500000000","product_total":"20.30"}]
+ "items":[{"line":1,"supplier_code":"SKU-F","description":"P1 sample","ncm":"25232910","cfop":"5102","unit":"UN","quantity":"2.0000","unit_price":"10.1500000000","product_total":"20.30","icms_code":"101","icms_origin":"0","product_discount":"0.60","sn_credit_rate":"2.5000","sn_credit_amount":"1.25"}]
 }');
 set local role service_role;
 select pg_temp.expect_state('wrong actor rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000003','<synthetic/>',(select data from payload))$q$,'42501');
 select pg_temp.expect_state('branch scoped actor rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000004','<synthetic/>',(select data from payload))$q$,'42501');
 select pg_temp.expect_state('wrong recipient rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<synthetic/>',(select jsonb_set(data,'{recipient_cnpj}','"11222333000181"') from payload))$q$,'22023');
 select pg_temp.expect_state('invalid item rolls back document',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<synthetic/>',(select jsonb_set(data,'{items,0,ncm}','"BAD"') from payload))$q$,'23514');
+select pg_temp.expect_state('invalid SN percentage rolls back document',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<synthetic/>',(select jsonb_set(data,'{items,0,sn_credit_rate}','"101.00"') from payload))$q$,'23514');
 insert into results select 'failed import leaves no document or source', (select count(*) from public.fiscal_documents)=0 and (select count(*) from public.fiscal_document_sources)=0;
 insert into results select 'first import recorded',(public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<synthetic/>',(select data from payload))->>'outcome')='imported';
 insert into results select 'identical retry idempotent',(public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<synthetic/>',(select data from payload))->>'outcome')='duplicate';
 select pg_temp.expect_state('same key different source rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<different/>',(select data from payload))$q$,'23505');
 insert into results select 'exactly one document item and source', (select count(*) from public.fiscal_documents)=1 and (select count(*) from public.fiscal_document_items)=1 and (select count(*) from public.fiscal_document_sources)=1;
+insert into results select 'SN evidence and issuer CRT stored exactly', exists(select 1 from public.fiscal_documents d join public.fiscal_document_items i on d.id=i.document_id and d.company_id=i.company_id where d.issuer_crt='1' and i.icms_origin='0' and i.product_discount=0.60 and i.sn_credit_rate=2.5000 and i.sn_credit_amount=1.25);
 insert into results select 'raw source hash retained', exists(select 1 from public.fiscal_documents d join public.fiscal_document_sources s on d.id=s.document_id where d.source_sha256=encode(sha256(convert_to(s.xml_text,'UTF8')),'hex'));
 reset role;
 insert into results select 'one audit event with actor', (select count(*) from public.audit_logs where company_id='32000000-0000-4000-8000-000000000001' and action='import' and user_id='31000000-0000-4000-8000-000000000001')=1;
@@ -83,7 +85,7 @@ insert into results select 'auditor cannot import',not public.can_import_fiscal_
 select pg_temp.expect_state('auditor write denied',$q$insert into public.fiscal_products(company_id,sku,description,unit) values('32000000-0000-4000-8000-000000000001','NO','No','UN')$q$,'42501');
 insert into results select 'exact summary missing differs from zero', (s->>'documents')::integer=1 and s->'taxes'->'pis'->>'amount'='0.00' and s->'taxes'->'icms'->>'amount'='0.10' and s->'taxes'->'ibs'->>'amount' is null and (s->'taxes'->'ibs'->>'documents')::integer=0
 from (select public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-01') s) x;
-insert into results select 'empty month has no monetary totals', (s->>'documents')::integer=0 and s->>'invoice_total' is null
+insert into results select 'empty month has no monetary totals', (s->>'documents')::integer=0 and s->>'invoice_total' is null and s->'sn_credit'->>'amount' is null and (s->'sn_credit'->>'items')::int=0
 from (select public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2027-01-01') s) x;
 select pg_temp.expect_state('summary rejects non month boundary',$q$select public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-02')$q$,'22023');
 select pg_temp.expect_state('auditor cannot access another tenant summary',$q$select public.fiscal_document_summary('32000000-0000-4000-8000-000000000002','2026-12-01')$q$,'42501');
@@ -93,11 +95,11 @@ select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-00000000
 insert into results select 'branch fiscal sees no company wide data',(select count(*) from public.fiscal_documents)=0 and (select count(*) from public.fiscal_products)=0 and not public.can_import_fiscal_nfe('32000000-0000-4000-8000-000000000001');
 reset role;
 -- Issued NF-e: tenant must be issuer, CPF is not present in normalized rows.
-create temp table issued_payload as select data || jsonb_build_object(
+create temp table issued_payload as select jsonb_set(data || jsonb_build_object(
   'direction','issued','recipient_kind','CPF','recipient_cnpj',null,'operation_type','1',
   'issuer_cnpj','12345678000195','access_key','43261212345678000195550010000000021123456780',
-  'invoice_total','31.25','icms','2.20','pis','0.99'
-) as data from payload;
+   'invoice_total','31.25','icms','2.20','pis','0.99'
+),'{items,0,sn_credit_amount}','"0.00"') as data from payload;
 grant select on issued_payload to service_role;
 set local role service_role;
 select pg_temp.expect_state('issued foreign issuer rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<issued/>',(select jsonb_set(data,'{issuer_cnpj}','"11222333000181"') from issued_payload))$q$,'22023');
@@ -112,6 +114,8 @@ set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 insert into results select 'issued and received summaries remain separate', (i->>'documents')::int=1 and i->>'invoice_total'='31.25' and (r->>'documents')::int=1 and r->>'invoice_total'='20.30'
 from (select public.fiscal_document_summary_direction('32000000-0000-4000-8000-000000000001','2026-12-01','issued') i,public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-01') r) x;
+insert into results select 'SN credit remains separate from ICMS across directions', i->'sn_credit'->>'amount'='0.00' and (i->'sn_credit'->>'items')::int=1 and r->'sn_credit'->>'amount'='1.25' and (r->'sn_credit'->>'documents')::int=1 and r->'taxes'->'icms'->>'amount'='0.10'
+from (select public.fiscal_document_summary_direction('32000000-0000-4000-8000-000000000001','2026-12-01','issued') i, public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-01') r) x;
 select pg_temp.expect_state('invalid summary direction rejected',$q$select public.fiscal_document_summary_direction('32000000-0000-4000-8000-000000000001','2026-12-01','all')$q$,'22023');
 select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
 insert into results select 'issued document invisible to another tenant', (select count(*) from public.fiscal_documents where direction='issued')=0;

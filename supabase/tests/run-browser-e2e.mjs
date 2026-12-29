@@ -368,10 +368,10 @@ try {
     "</cDV><tpAmb>1</tpAmb></ide>" +
     "<emit><CNPJ>" +
     cnpj("112223330001") +
-    "</CNPJ><xNome>Fornecedor fiscal sintético</xNome></emit><dest><CNPJ>" +
+    "</CNPJ><xNome>Fornecedor fiscal sintético</xNome><CRT>1</CRT></emit><dest><CNPJ>" +
     cnpj("987654320001") +
     "</CNPJ></dest>" +
-    '<det nItem="1"><prod><cProd>F-1</cProd><xProd>Item XML sintético</xProd><NCM>25232910</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>10.1500000000</vUnCom><vProd>20.30</vProd></prod><imposto/></det>' +
+    '<det nItem="1"><prod><cProd>F-1</cProd><xProd>Item XML sintético</xProd><NCM>25232910</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>10.1500000000</vUnCom><vProd>20.30</vProd></prod><imposto><ICMS><ICMSSN101><orig>0</orig><CSOSN>101</CSOSN><pCredSN>2.5000</pCredSN><vCredICMSSN>1.25</vCredICMSSN></ICMSSN101></ICMS></imposto></det>' +
     "<total><ICMSTot><vProd>20.30</vProd><vNF>20.30</vNF><vICMS>0.10</vICMS><vPIS>0.00</vPIS></ICMSTot></total></infNFe></NFe><protNFe><infProt><tpAmb>1</tpAmb><chNFe>" +
     accessKey +
     "</chNFe><nProt>123456789012345</nProt><cStat>100</cStat></infProt></protNFe></nfeProc>";
@@ -400,11 +400,13 @@ try {
   const itemCell = admin.page.getByRole("dialog").getByRole("cell", { name: /Item XML sintético/ });
   await visible(itemCell.getByText("Item XML sintético", { exact: true }));
   await visible(itemCell.getByText("F-1", { exact: true }));
+  await visible(admin.page.getByRole("dialog").getByText("R$ 1,25", { exact: true }));
   await admin.page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   await admin.page.getByRole("link", { name: "Inteligência Tributária", exact: true }).click();
   await admin.page.getByLabel("Competência de emissão").fill(period);
   await visible(admin.page.getByText("R$ 20,30", { exact: true }));
   await visible(admin.page.getByText("R$ 0,10", { exact: true }));
+  await visible(admin.page.getByText("R$ 1,25", { exact: true }));
   await visible(admin.page.getByText("R$ 0,00", { exact: true }));
   const [fiscalRows] =
     await db`select count(*)::integer as n from public.fiscal_documents where company_id=${companyA}`;
@@ -429,7 +431,8 @@ try {
     .replace("<cDV>" + accessKey.at(-1), "<cDV>" + issuedKey.at(-1))
     .replace("<emit><CNPJ>" + cnpj("112223330001"), "<emit><CNPJ>" + cnpj("987654320001"))
     .replace("<dest><CNPJ>" + cnpj("987654320001") + "</CNPJ>", "<dest><CPF>52998224725</CPF>")
-    .replace("<vNF>20.30</vNF>", "<vNF>31.25</vNF>");
+    .replace("<vNF>20.30</vNF>", "<vNF>31.25</vNF>")
+    .replace("<vCredICMSSN>1.25</vCredICMSSN>", "<vCredICMSSN>0.00</vCredICMSSN>");
   await admin.page.getByRole("link", { name: "Documentos Fiscais", exact: true }).click();
   await admin.page.getByLabel("Tipo de NF-e").selectOption("issued");
   await admin.page.getByLabel("Competência de emissão").fill(period);

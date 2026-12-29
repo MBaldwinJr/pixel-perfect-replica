@@ -61,6 +61,19 @@ export function TaxEvidencePanel({ companyId }: { readonly companyId: string }) 
                 </p>
               </div>
             </div>
+            <div className="rounded-lg border bg-card p-4">
+              <p className="text-sm font-medium">
+                Crédito ICMS Simples Nacional declarado nos itens
+              </p>
+              <p className="mt-2 text-xl font-semibold tabular-nums">
+                {formatBRL(query.data.sn_credit.amount)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {query.data.sn_credit.documents}/{query.data.documents} documentos e{" "}
+                {query.data.sn_credit.items} itens com vCredICMSSN informado. Não é somado ao ICMS
+                destacado nem representa direito de aproveitamento.
+              </p>
+            </div>
             <div className="rounded-lg border bg-card">
               <Table>
                 <TableHeader>

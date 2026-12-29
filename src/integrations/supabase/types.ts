@@ -30,6 +30,7 @@ type FiscalDocumentRow = {
   number: string;
   issuer_cnpj: string;
   issuer_name: string;
+  issuer_crt: string | null;
   recipient_cnpj: string | null;
   direction: "received" | "issued";
   recipient_kind: "CNPJ" | "CPF";
@@ -67,6 +68,10 @@ type FiscalItemRow = {
   unit_price: number;
   product_total: number;
   icms_code: string | null;
+  product_discount: number | null;
+  icms_origin: string | null;
+  sn_credit_rate: number | null;
+  sn_credit_amount: number | null;
   pis_code: string | null;
   cofins_code: string | null;
   ibs_cbs_code: string | null;

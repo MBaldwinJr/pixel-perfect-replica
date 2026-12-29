@@ -104,6 +104,12 @@ const amountPattern = /^\d{1,13}(?:\.\d{1,2})?$/;
 const amount = (parent: XmlNode | undefined, name: string, required = false): string | null =>
   optMatch(val(parent, name, required), amountPattern, name);
 
+function percentage(parent: XmlNode | undefined, name: string): string | null {
+  const value = optMatch(val(parent, name, false), /^\d{1,3}(?:\.\d{1,4})?$/, name);
+  if (value !== null && Number(value) > 100) fail(`Percentual inválido: ${name}.`);
+  return value;
+}
+
 function taxVariant(parent: XmlNode | undefined, group: string): XmlNode | undefined {
   const node = one(parent, group, false);
   if (!node) return undefined;
@@ -132,6 +138,10 @@ function parseItem(det: XmlNode) {
     quantity: match(val(prod, "qCom"), /^\d{1,11}(?:\.\d{1,4})?$/, "qCom"),
     unit_price: match(val(prod, "vUnCom"), /^\d{1,11}(?:\.\d{1,10})?$/, "vUnCom"),
     product_total: amount(prod, "vProd", true)!,
+    product_discount: amount(prod, "vDesc"),
+    icms_origin: optMatch(val(icms, "orig", false), /^[0-8]$/, "orig ICMS"),
+    sn_credit_rate: percentage(icms, "pCredSN"),
+    sn_credit_amount: amount(icms, "vCredICMSSN"),
     icms_code: optMatch(
       val(icms, "CST", false) ?? val(icms, "CSOSN", false),
       /^\d{2,3}$/,
@@ -227,6 +237,7 @@ export function parseNfe(xml: string, direction: FiscalDirection) {
     number,
     issuer_cnpj: issuerCnpj,
     issuer_name: bounded(val(issuer, "xNome"), 2, 200, "xNome"),
+    issuer_crt: optMatch(val(issuer, "CRT", false), /^[1-4]$/, "CRT"),
     direction,
     operation_type: operationType,
     recipient_kind: recipientCnpj ? ("CNPJ" as const) : ("CPF" as const),

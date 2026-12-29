@@ -175,3 +175,38 @@ describe("issued NF-e classification and personal data minimization", () => {
     expect(() => parseNfe(xml.replace("<tpNF>1", "<tpNF>2"), "issued")).toThrow();
   });
 });
+
+describe("declared Simples Nacional ICMS credit evidence", () => {
+  const snXml = xml
+    .replace("</emit>", "<CRT>1</CRT></emit>")
+    .replace(
+      "<ICMS00><CST>00</CST></ICMS00>",
+      "<ICMSSN101><orig>0</orig><CSOSN>101</CSOSN><pCredSN>2.5000</pCredSN><vCredICMSSN>0.45</vCredICMSSN></ICMSSN101>",
+    )
+    .replace("<vProd>20.30</vProd></prod>", "<vProd>20.30</vProd><vDesc>1.20</vDesc></prod>");
+  it("captures declared issuer CRT, item origin, discount, rate and amount separately from total ICMS", () => {
+    const result = parseIncomingNfe(snXml);
+    expect(result).toMatchObject({ issuer_crt: "1", icms: "0.00" });
+    expect(result.items[0]).toMatchObject({
+      icms_code: "101",
+      icms_origin: "0",
+      product_discount: "1.20",
+      sn_credit_rate: "2.5000",
+      sn_credit_amount: "0.45",
+    });
+  });
+  it("distinguishes declared zero from absence without estimating credit", () => {
+    expect(parseIncomingNfe(snXml.replace("0.45", "0.00")).items[0]?.sn_credit_amount).toBe("0.00");
+    expect(parseIncomingNfe(xml).items[0]).toMatchObject({
+      product_discount: null,
+      sn_credit_rate: null,
+      sn_credit_amount: null,
+    });
+    expect(parseIncomingNfe(xml).issuer_crt).toBeNull();
+  });
+  it("rejects invalid percentage, negative amount or unsupported CRT", () => {
+    expect(() => parseIncomingNfe(snXml.replace("2.5000", "101.0000"))).toThrow();
+    expect(() => parseIncomingNfe(snXml.replace("0.45", "-1.00"))).toThrow();
+    expect(() => parseIncomingNfe(snXml.replace("<CRT>1", "<CRT>9"))).toThrow();
+  });
+});
