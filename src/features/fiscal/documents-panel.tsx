@@ -275,13 +275,13 @@ function DocumentDetail({
                         {item.quantity} {item.unit}
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">
-                        {formatBRL(item.product_total)}
+                        <div>{formatBRL(item.product_total)}</div>
                         <div className="text-xs text-muted-foreground">
                           {formatBRL(item.product_discount)}
                         </div>
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">
-                        {formatBRL(item.sn_credit_amount)}
+                        <div>{formatBRL(item.sn_credit_amount)}</div>
                         <div className="text-xs text-muted-foreground">
                           {item.sn_credit_rate === null
                             ? "—"
