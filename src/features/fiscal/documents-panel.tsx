@@ -223,7 +223,7 @@ function DocumentDetail({
                     <TableRow key={item.line}>
                       <TableCell>{item.line}</TableCell>
                       <TableCell>
-                        {item.description}
+                        <div>{item.description}</div>
                         <div className="text-xs text-muted-foreground">{item.supplier_code}</div>
                       </TableCell>
                       <TableCell>

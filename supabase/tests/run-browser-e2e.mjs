@@ -397,7 +397,9 @@ try {
   await button(fiscalDialog, "Fechar").click();
   await hidden(fiscalDialog);
   await button(admin.page, "Ver NF-e 1").click();
-  await visible(admin.page.getByText("Item XML sintético", { exact: true }));
+  const itemCell = admin.page.getByRole("dialog").getByRole("cell", { name: /Item XML sintético/ });
+  await visible(itemCell.getByText("Item XML sintético", { exact: true }));
+  await visible(itemCell.getByText("F-1", { exact: true }));
   await admin.page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   await admin.page.getByRole("link", { name: "Inteligência Tributária", exact: true }).click();
   await admin.page.getByLabel("Competência de emissão").fill(period);
