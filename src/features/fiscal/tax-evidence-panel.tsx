@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { ShieldAlert } from "lucide-react";
-import { formatBRL, TAX_FIELDS, currentPeriod } from "@/domain/fiscal-schema";
+import { formatBRL, TAX_FIELDS, currentPeriod, type FiscalDirection } from "@/domain/fiscal-schema";
 import { useFiscalSummary } from "./use-fiscal";
-import { EmptyState, FiscalError, PeriodField } from "./fiscal-ui";
+import { EmptyState, FiscalError, PeriodField, DirectionField } from "./fiscal-ui";
 import {
   Table,
   TableHeader,
@@ -14,18 +14,23 @@ import {
 
 export function TaxEvidencePanel({ companyId }: { readonly companyId: string }) {
   const [period, setPeriod] = useState(currentPeriod);
-  const query = useFiscalSummary(companyId, period);
+  const [direction, setDirection] = useState<FiscalDirection>("received");
+  const query = useFiscalSummary(companyId, period, direction);
   return (
     <section className="grid gap-5">
       <div className="flex items-start gap-3 rounded-lg border border-warning/30 bg-card p-4 text-sm">
         <ShieldAlert className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden />
         <p>
-          Conferência documental preliminar de NF-e recebidas. Os valores abaixo são os tributos
+          Conferência documental preliminar de NF-e{" "}
+          {direction === "received" ? "recebidas" : "emitidas"}. Os valores abaixo são os tributos
           declarados nos XMLs; não representam créditos aproveitáveis, imposto devido, apuração
           oficial ou conferência de cancelamentos. Campos ausentes não são tratados como zero.
         </p>
       </div>
-      <PeriodField value={period} onChange={setPeriod} />
+      <div className="flex flex-wrap gap-3">
+        <DirectionField value={direction} onChange={setDirection} />
+        <PeriodField value={period} onChange={setPeriod} />
+      </div>
       {query.isPending ? (
         <EmptyState>Apurando os valores documentais…</EmptyState>
       ) : query.error ? (
@@ -35,7 +40,9 @@ export function TaxEvidencePanel({ companyId }: { readonly companyId: string }) 
           <>
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="rounded-lg border bg-card p-4">
-                <p className="text-sm text-muted-foreground">NF-e recebidas</p>
+                <p className="text-sm text-muted-foreground">
+                  NF-e {direction === "received" ? "recebidas" : "emitidas"}
+                </p>
                 <p className="mt-2 text-2xl font-semibold tabular-nums">{query.data.documents}</p>
               </div>
               <div className="rounded-lg border bg-card p-4">

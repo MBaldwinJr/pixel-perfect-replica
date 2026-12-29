@@ -363,7 +363,7 @@ try {
     '" versao="4.00">' +
     "<ide><cUF>43</cUF><cNF>12345678</cNF><mod>55</mod><serie>1</serie><nNF>1</nNF><dhEmi>" +
     period +
-    "-01T10:00:00-03:00</dhEmi><tpEmis>1</tpEmis><cDV>" +
+    "-01T10:00:00-03:00</dhEmi><tpNF>1</tpNF><tpEmis>1</tpEmis><cDV>" +
     accessKey.at(-1) +
     "</cDV><tpAmb>1</tpAmb></ide>" +
     "<emit><CNPJ>" +
@@ -412,6 +412,53 @@ try {
   await admin.page.screenshot({ path: join(resultsDir, "fiscal-evidence.png") });
   pass(
     "P1 real XML import, duplicate and mismatched tenant rejection, item detail and exact declared tax evidence",
+  );
+
+  // The issued synthetic document has the selected tenant as emitter and a CPF recipient.
+  const issuedPrefix = keyPrefix
+    .replace(cnpj("112223330001"), cnpj("987654320001"))
+    .replace("55001000000001", "55001000000002");
+  const issuedRemainder =
+    [...issuedPrefix]
+      .reverse()
+      .reduce((sum, d, i) => sum + (d.charCodeAt(0) - 48) * (2 + (i % 8)), 0) % 11;
+  const issuedKey = issuedPrefix + (issuedRemainder < 2 ? 0 : 11 - issuedRemainder);
+  const issuedXml = xml
+    .replaceAll(accessKey, issuedKey)
+    .replace("<nNF>1</nNF>", "<nNF>2</nNF>")
+    .replace("<cDV>" + accessKey.at(-1), "<cDV>" + issuedKey.at(-1))
+    .replace("<emit><CNPJ>" + cnpj("112223330001"), "<emit><CNPJ>" + cnpj("987654320001"))
+    .replace("<dest><CNPJ>" + cnpj("987654320001") + "</CNPJ>", "<dest><CPF>52998224725</CPF>")
+    .replace("<vNF>20.30</vNF>", "<vNF>31.25</vNF>");
+  await admin.page.getByRole("link", { name: "Documentos Fiscais", exact: true }).click();
+  await admin.page.getByLabel("Tipo de NF-e").selectOption("issued");
+  await admin.page.getByLabel("Competência de emissão").fill(period);
+  await button(admin.page, "Importar XML").click();
+  fiscalDialog = admin.page.getByRole("dialog");
+  await fiscalDialog.getByLabel("Arquivos XML").setInputFiles([
+    { name: "issued.xml", mimeType: "text/xml", buffer: Buffer.from(issuedXml) },
+    { name: "received-as-issued.xml", mimeType: "text/xml", buffer: Buffer.from(xml) },
+  ]);
+  await button(fiscalDialog, "Importar arquivos").click();
+  await visible(fiscalDialog.getByText("Importada", { exact: true }));
+  await visible(fiscalDialog.getByText(/emitente não pertence à empresa/));
+  await button(fiscalDialog, "Fechar").click();
+  await hidden(fiscalDialog);
+  await button(admin.page, "Ver NF-e 2").click();
+  await visible(admin.page.getByRole("dialog").getByText(/Pessoa física \(CPF protegido\)/));
+  assert.equal(
+    await admin.page.getByRole("dialog").getByText("52998224725", { exact: false }).count(),
+    0,
+  );
+  await admin.page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await admin.page.getByRole("link", { name: "Inteligência Tributária", exact: true }).click();
+  await admin.page.getByLabel("Tipo de NF-e").selectOption("issued");
+  await admin.page.getByLabel("Competência de emissão").fill(period);
+  await visible(admin.page.getByText("R$ 31,25", { exact: true }));
+  await admin.page.getByLabel("Tipo de NF-e").selectOption("received");
+  await visible(admin.page.getByText("R$ 20,30", { exact: true }));
+  pass(
+    "issued NF-e validates emitter, protects CPF and separates tax evidence from received documents",
   );
 
   await settings(admin.page);

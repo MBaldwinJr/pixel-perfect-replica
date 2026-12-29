@@ -1,6 +1,12 @@
 import { SaxesParser } from "saxes";
 import { z } from "zod";
-import { isFiscalCnpj, isNfeAccessKey, MAX_NFE_BYTES, MAX_NFE_ITEMS } from "./fiscal-schema";
+import {
+  isFiscalCnpj,
+  isNfeAccessKey,
+  MAX_NFE_BYTES,
+  MAX_NFE_ITEMS,
+  type FiscalDirection,
+} from "./fiscal-schema";
 
 const NS = "http://www.portalfiscal.inf.br/nfe";
 
@@ -140,7 +146,8 @@ function parseItem(det: XmlNode) {
 
 /** Extracts declared values only. Does NOT verify digital signatures, live
  * SEFAZ status, full XSD conformity, eligibility for credits or tax liability. */
-export function parseIncomingNfe(xml: string) {
+export function parseNfe(xml: string, direction: FiscalDirection) {
+  if (direction !== "received" && direction !== "issued") fail("Tipo de importação inválido.");
   const root = readXml(xml);
   if (root.uri !== NS || root.name !== "nfeProc" || root.attrs["versao"] !== "4.00")
     fail("Importe o XML processado de NF-e 4.00 (nfeProc).");
@@ -165,13 +172,25 @@ export function parseIncomingNfe(xml: string) {
   const issuer = one(info, "emit");
   const recipient = one(info, "dest");
   const issuerCnpj = match(val(issuer, "CNPJ"), /^[A-Z0-9]{12}\d{2}$/, "CNPJ emitente");
-  const recipientCnpj = match(val(recipient, "CNPJ"), /^[A-Z0-9]{12}\d{2}$/, "CNPJ destinatário");
+  const recipientCnpj = optMatch(
+    val(recipient, "CNPJ", false),
+    /^[A-Z0-9]{12}\d{2}$/,
+    "CNPJ destinatário",
+  );
+  const recipientCpf = optMatch(val(recipient, "CPF", false), /^\d{11}$/, "CPF destinatário");
+  const foreign = val(recipient, "idEstrangeiro", false);
+  if (foreign !== null || (recipientCnpj === null) === (recipientCpf === null))
+    fail("Destinatário deve possuir exclusivamente CNPJ ou CPF.");
+  if (direction === "received" && !recipientCnpj)
+    fail("NF-e recebida exige CNPJ destinatário da empresa.");
   if (
     !isFiscalCnpj(issuerCnpj) ||
-    !isFiscalCnpj(recipientCnpj) ||
+    (recipientCnpj !== null && !isFiscalCnpj(recipientCnpj)) ||
     accessKey.slice(6, 20) !== issuerCnpj
   )
     fail("CNPJ inválido ou incompatível com a chave de acesso.");
+  if (recipientCpf !== null && !validCpf(recipientCpf)) fail("CPF destinatário inválido.");
+  const operationType = match(val(ide, "tpNF"), /^[01]$/, "tpNF") as "0" | "1";
   const issueAt = val(ide, "dhEmi")!;
   if (
     !z.iso.datetime({ offset: true }).safeParse(issueAt).success ||
@@ -208,6 +227,9 @@ export function parseIncomingNfe(xml: string) {
     number,
     issuer_cnpj: issuerCnpj,
     issuer_name: bounded(val(issuer, "xNome"), 2, 200, "xNome"),
+    direction,
+    operation_type: operationType,
+    recipient_kind: recipientCnpj ? ("CNPJ" as const) : ("CPF" as const),
     recipient_cnpj: recipientCnpj,
     protocol,
     status_code: statusCode,
@@ -227,4 +249,21 @@ export function parseIncomingNfe(xml: string) {
   };
 }
 
-export type ParsedNfe = ReturnType<typeof parseIncomingNfe>;
+export function parseIncomingNfe(xml: string) {
+  return parseNfe(xml, "received");
+}
+
+export type ParsedNfe = ReturnType<typeof parseNfe>;
+
+// Do not return the CPF in the normalized payload. The source XML remains private.
+function validCpf(value: string): boolean {
+  if (!/^\d{11}$/.test(value) || /^([0-9])\1{10}$/.test(value)) return false;
+  const digit = (base: string) => {
+    const remainder =
+      [...base].reduce((sum, c, index) => sum + Number(c) * (base.length + 1 - index), 0) % 11;
+    return remainder < 2 ? 0 : 11 - remainder;
+  };
+  return (
+    digit(value.slice(0, 9)) === Number(value[9]) && digit(value.slice(0, 10)) === Number(value[10])
+  );
+}

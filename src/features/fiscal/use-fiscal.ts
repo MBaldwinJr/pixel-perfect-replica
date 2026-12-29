@@ -1,7 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import type { ProductOutput, SupplierOutput } from "@/domain/fiscal-schema";
+import type { ProductOutput, SupplierOutput, FiscalDirection } from "@/domain/fiscal-schema";
 import {
   fetchDocuments,
   fetchFiscalCount,
@@ -27,10 +27,15 @@ export function useProducts(companyId: string, page: number, search: string) {
     queryFn: () => fetchProducts(companyId, page, search),
   });
 }
-export function useDocuments(companyId: string, page: number, period: string) {
+export function useDocuments(
+  companyId: string,
+  page: number,
+  period: string,
+  direction: FiscalDirection,
+) {
   return useQuery({
-    queryKey: [...fiscalKey(companyId), "documents", page, period],
-    queryFn: () => fetchDocuments(companyId, page, period),
+    queryKey: [...fiscalKey(companyId), "documents", page, period, direction],
+    queryFn: () => fetchDocuments(companyId, page, period, direction),
   });
 }
 export function useDocumentItems(companyId: string, id: string) {
@@ -39,10 +44,10 @@ export function useDocumentItems(companyId: string, id: string) {
     queryFn: () => fetchItems(companyId, id),
   });
 }
-export function useFiscalSummary(companyId: string, period: string) {
+export function useFiscalSummary(companyId: string, period: string, direction: FiscalDirection) {
   return useQuery({
-    queryKey: [...fiscalKey(companyId), "summary", period],
-    queryFn: () => fetchFiscalSummary(companyId, period),
+    queryKey: [...fiscalKey(companyId), "summary", period, direction],
+    queryFn: () => fetchFiscalSummary(companyId, period, direction),
   });
 }
 export function useFiscalCounts(companyId: string, allowed: readonly boolean[]) {
@@ -86,11 +91,11 @@ export function useSaveProduct(companyId: string) {
     onError: (error: Error) => toast.error(error.message),
   });
 }
-export function useImportNfe(companyId: string) {
+export function useImportNfe(companyId: string, direction: FiscalDirection) {
   const fn = useServerFn(importNfe);
   const invalidate = useInvalidate(companyId);
   return useMutation({
-    mutationFn: (xml: string) => fn({ data: { companyId, xml } }),
+    mutationFn: (xml: string) => fn({ data: { companyId, xml, direction } }),
     onSuccess: invalidate,
   });
 }

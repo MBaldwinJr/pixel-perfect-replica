@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseIncomingNfe } from "./nfe";
+import { parseIncomingNfe, parseNfe } from "./nfe";
 import {
   formatBRL,
   isFiscalCnpj,
@@ -21,7 +21,7 @@ const base = "432612" + issuer + "55001000000001112345678";
 const key = base + digit(base);
 const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe><infNFe Id="NFe${key}" versao="4.00">
-<ide><cUF>43</cUF><cNF>12345678</cNF><mod>55</mod><serie>1</serie><nNF>1</nNF><dhEmi>2026-12-01T10:10:00-03:00</dhEmi><tpEmis>1</tpEmis><cDV>${key.at(-1)}</cDV><tpAmb>1</tpAmb></ide>
+<ide><cUF>43</cUF><cNF>12345678</cNF><mod>55</mod><serie>1</serie><nNF>1</nNF><dhEmi>2026-12-01T10:10:00-03:00</dhEmi><tpNF>1</tpNF><tpEmis>1</tpEmis><cDV>${key.at(-1)}</cDV><tpAmb>1</tpAmb></ide>
 <emit><CNPJ>${issuer}</CNPJ><xNome>Fornecedor fictício &amp; Cia</xNome></emit>
 <dest><CNPJ>${recipient}</CNPJ></dest>
 <det nItem="1"><prod><cProd>ABC</cProd><xProd>Cimento fictício</xProd><NCM>25232910</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>10.1500000000</vUnCom><vProd>20.30</vProd></prod><imposto><ICMS><ICMS00><CST>00</CST></ICMS00></ICMS><PIS><PISAliq><CST>01</CST></PISAliq></PIS><COFINS><COFINSAliq><CST>01</CST></COFINSAliq></COFINS><IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib></IBSCBS></imposto></det>
@@ -140,5 +140,38 @@ describe("NF-e documentary parser", () => {
     );
     expect(parsed.ibs).toBeNull();
     expect(parsed.invoice_total_rtc).toBeNull();
+  });
+});
+
+describe("issued NF-e classification and personal data minimization", () => {
+  const cpfXml = xml.replace(`<CNPJ>${recipient}</CNPJ>`, "<CPF>52998224725</CPF>");
+  it("supports issued NF-e to a natural person without copying CPF into the payload", () => {
+    const parsed = parseNfe(cpfXml, "issued");
+    expect(parsed).toMatchObject({
+      direction: "issued",
+      recipient_kind: "CPF",
+      recipient_cnpj: null,
+      operation_type: "1",
+    });
+    expect(JSON.stringify(parsed)).not.toContain("52998224725");
+  });
+  it("does not treat tpNF as tenant direction", () => {
+    expect(parseNfe(xml.replace("<tpNF>1", "<tpNF>0"), "issued")).toMatchObject({
+      direction: "issued",
+      operation_type: "0",
+    });
+    expect(parseNfe(xml, "received")).toMatchObject({
+      direction: "received",
+      operation_type: "1",
+      recipient_kind: "CNPJ",
+    });
+  });
+  it("rejects CPF for received documents, invalid CPF, mixed identity, and invalid tpNF", () => {
+    expect(() => parseNfe(cpfXml, "received")).toThrow();
+    expect(() => parseNfe(cpfXml.replace("52998224725", "52998224726"), "issued")).toThrow();
+    expect(() =>
+      parseNfe(cpfXml.replace("</CPF>", "</CPF><CNPJ>12345678000195</CNPJ>"), "issued"),
+    ).toThrow();
+    expect(() => parseNfe(xml.replace("<tpNF>1", "<tpNF>2"), "issued")).toThrow();
   });
 });

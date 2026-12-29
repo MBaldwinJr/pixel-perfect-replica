@@ -46,7 +46,7 @@ export const APP_MODULES: readonly AppModule[] = [
   {
     slug: "documentos-fiscais",
     title: "Documentos Fiscais",
-    description: "Importação e leitura documental de XML de NF-e recebida.",
+    description: "Importação e leitura documental de XML de NF-e recebida e emitida.",
     status: "ativo",
     roles: ["fiscal", "auditor"],
   },

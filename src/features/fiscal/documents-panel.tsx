@@ -19,24 +19,32 @@ import {
   TableBody,
   TableCell,
 } from "@/components/ui/table";
-import { formatBRL, MAX_NFE_BYTES, TAX_FIELDS, currentPeriod } from "@/domain/fiscal-schema";
+import {
+  formatBRL,
+  MAX_NFE_BYTES,
+  TAX_FIELDS,
+  currentPeriod,
+  type FiscalDirection,
+} from "@/domain/fiscal-schema";
 import { useDocuments, useDocumentItems, useImportNfe } from "./use-fiscal";
 import type { FiscalDocument } from "./fiscal-service";
-import { EmptyState, FiscalError, Pages, PeriodField } from "./fiscal-ui";
+import { EmptyState, FiscalError, Pages, PeriodField, DirectionField } from "./fiscal-ui";
 
 type ImportResult = { name: string; outcome: "imported" | "duplicate" | "error"; message: string };
 function ImportDialog({
   companyId,
+  direction,
   close,
 }: {
   readonly companyId: string;
+  readonly direction: FiscalDirection;
   readonly close: () => void;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ImportResult[]>([]);
   const [selectionError, setSelectionError] = useState("");
-  const importer = useImportNfe(companyId);
+  const importer = useImportNfe(companyId, direction);
   const select = (event: ChangeEvent<HTMLInputElement>) => {
     const next = Array.from(event.target.files ?? []);
     setResults([]);
@@ -89,10 +97,13 @@ function ImportDialog({
     >
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Importar NF-e recebidas</DialogTitle>
+          <DialogTitle>
+            Importar NF-e {direction === "received" ? "recebidas" : "emitidas"}
+          </DialogTitle>
           <DialogDescription>
-            XML nfeProc, modelo 55, versão 4.00, ambiente de produção; até 20 arquivos de 2 MiB. O
-            destinatário deve ser a empresa selecionada ou uma filial ativa.
+            XML nfeProc, modelo 55, versão 4.00, ambiente de produção; até 20 arquivos de 2 MiB.{" "}
+            {direction === "received" ? "O destinatário" : "O emitente"} deve ser a empresa
+            selecionada ou uma filial ativa.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
@@ -179,10 +190,19 @@ function DocumentDetail({
             <div className="mt-2 font-medium">Integridade do XML armazenado (SHA-256)</div>
             <div className="break-all font-mono">{doc.source_sha256}</div>
             <div className="mt-2">
-              CNPJ emitente: {doc.issuer_cnpj} · Destinatário: {doc.recipient_cnpj}
+              CNPJ emitente: {doc.issuer_cnpj} · Destinatário:{" "}
+              {doc.recipient_kind === "CPF" ? "Pessoa física (CPF protegido)" : doc.recipient_cnpj}
             </div>
             <div>
               Protocolo declarado: {doc.protocol} · cStat {doc.status_code}
+            </div>
+            <div>
+              {doc.direction === "received" ? "Recebida" : "Emitida"} · tpNF (emitente):{" "}
+              {doc.operation_type === "1"
+                ? "Saída"
+                : doc.operation_type === "0"
+                  ? "Entrada"
+                  : "Não registrado"}
             </div>
             <p className="mt-2 text-muted-foreground">
               Evidência documental ainda não verificada perante a SEFAZ.
@@ -208,7 +228,7 @@ function DocumentDetail({
                 <TableHeader>
                   <TableRow>
                     <TableHead>Item</TableHead>
-                    <TableHead>Descrição / código do fornecedor</TableHead>
+                    <TableHead>Descrição / código do emitente</TableHead>
                     <TableHead>NCM / CEST</TableHead>
                     <TableHead>CFOP</TableHead>
                     <TableHead>CST ICMS</TableHead>
@@ -274,13 +294,21 @@ export function DocumentsPanel({
   readonly canImport: boolean;
 }) {
   const [period, setPeriod] = useState(currentPeriod);
+  const [direction, setDirection] = useState<FiscalDirection>("received");
   const [page, setPage] = useState(0);
   const [showImport, setShowImport] = useState(false);
   const [detail, setDetail] = useState<FiscalDocument | null>(null);
-  const list = useDocuments(companyId, page, period);
+  const list = useDocuments(companyId, page, period, direction);
   return (
     <section className="grid gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-end gap-3">
+        <DirectionField
+          value={direction}
+          onChange={(value) => {
+            setDirection(value);
+            setPage(0);
+          }}
+        />
         <PeriodField
           value={period}
           onChange={(value) => {
@@ -295,8 +323,8 @@ export function DocumentsPanel({
         )}
       </div>
       <p className="text-sm text-muted-foreground">
-        Documentos recebidos com protocolo declarado no XML. Não equivalem à validação de
-        autorização ou apuração de créditos.
+        Documentos {direction === "received" ? "recebidos" : "emitidos"} com protocolo declarado no
+        XML. Não equivalem à validação de autorização ou apuração de créditos.
       </p>
       {list.isPending ? (
         <EmptyState>Carregando documentos…</EmptyState>
@@ -311,7 +339,7 @@ export function DocumentsPanel({
                   <TableRow>
                     <TableHead>Emissão</TableHead>
                     <TableHead>NF-e / Série</TableHead>
-                    <TableHead>Emitente</TableHead>
+                    <TableHead>{direction === "received" ? "Emitente" : "Destinatário"}</TableHead>
                     <TableHead>Itens</TableHead>
                     <TableHead className="text-right">vNF declarado</TableHead>
                     <TableHead>Conferência</TableHead>
@@ -328,8 +356,16 @@ export function DocumentsPanel({
                         {doc.number} / {doc.series}
                       </TableCell>
                       <TableCell>
-                        {doc.issuer_name}
-                        <div className="text-xs text-muted-foreground">{doc.issuer_cnpj}</div>
+                        {doc.direction === "received" ? (
+                          <>
+                            {doc.issuer_name}
+                            <div className="text-xs text-muted-foreground">{doc.issuer_cnpj}</div>
+                          </>
+                        ) : doc.recipient_kind === "CPF" ? (
+                          "Pessoa física"
+                        ) : (
+                          doc.recipient_cnpj
+                        )}
                       </TableCell>
                       <TableCell>{doc.item_count}</TableCell>
                       <TableCell className="text-right whitespace-nowrap">
@@ -354,12 +390,20 @@ export function DocumentsPanel({
               </Table>
             </div>
           ) : (
-            <EmptyState>Nenhuma NF-e recebida nesta competência.</EmptyState>
+            <EmptyState>
+              Nenhuma NF-e {direction === "received" ? "recebida" : "emitida"} nesta competência.
+            </EmptyState>
           )}
           <Pages page={page} count={list.data?.count ?? 0} setPage={setPage} />
         </>
       )}
-      {showImport && <ImportDialog companyId={companyId} close={() => setShowImport(false)} />}
+      {showImport && (
+        <ImportDialog
+          companyId={companyId}
+          direction={direction}
+          close={() => setShowImport(false)}
+        />
+      )}
       {detail && <DocumentDetail doc={detail} close={() => setDetail(null)} />}
     </section>
   );

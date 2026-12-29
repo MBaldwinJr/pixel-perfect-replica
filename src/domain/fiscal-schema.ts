@@ -107,3 +107,6 @@ export function currentPeriod() {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
+
+export const fiscalDirections = ["received", "issued"] as const;
+export type FiscalDirection = (typeof fiscalDirections)[number];

@@ -92,8 +92,34 @@ insert into results select 'other admin sees no prior tenant data',(select count
 select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000004","role":"authenticated"}',true);
 insert into results select 'branch fiscal sees no company wide data',(select count(*) from public.fiscal_documents)=0 and (select count(*) from public.fiscal_products)=0 and not public.can_import_fiscal_nfe('32000000-0000-4000-8000-000000000001');
 reset role;
+-- Issued NF-e: tenant must be issuer, CPF is not present in normalized rows.
+create temp table issued_payload as select data || jsonb_build_object(
+  'direction','issued','recipient_kind','CPF','recipient_cnpj',null,'operation_type','1',
+  'issuer_cnpj','12345678000195','access_key','43261212345678000195550010000000021123456780',
+  'invoice_total','31.25','icms','2.20','pis','0.99'
+) as data from payload;
+grant select on issued_payload to service_role;
+set local role service_role;
+select pg_temp.expect_state('issued foreign issuer rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<issued/>',(select jsonb_set(data,'{issuer_cnpj}','"11222333000181"') from issued_payload))$q$,'22023');
+select pg_temp.expect_state('received CPF forbidden',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<issued/>',(select jsonb_set(data,'{direction}','"received"') from issued_payload))$q$,'22023');
+select pg_temp.expect_state('issued invalid tpNF rejected',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<issued/>',(select jsonb_set(data,'{operation_type}','"2"') from issued_payload))$q$,'22023');
+insert into results select 'issued CPF imported', (public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<issued/>',(select data from issued_payload))->>'outcome')='imported';
+insert into results select 'issued retry idempotent', (public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<issued/>',(select data from issued_payload))->>'outcome')='duplicate';
+select pg_temp.expect_state('same key cannot change direction',$q$select public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<issued/>',(select data || '{"direction":"received","recipient_kind":"CNPJ","recipient_cnpj":"12345678000195"}'::jsonb from issued_payload))$q$,'23505');
+insert into results select 'CPF represented without identifier in row', exists(select 1 from public.fiscal_documents where direction='issued' and recipient_kind='CPF' and recipient_cnpj is null and operation_type='1');
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into results select 'issued and received summaries remain separate', (i->>'documents')::int=1 and i->>'invoice_total'='31.25' and (r->>'documents')::int=1 and r->>'invoice_total'='20.30'
+from (select public.fiscal_document_summary_direction('32000000-0000-4000-8000-000000000001','2026-12-01','issued') i,public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-01') r) x;
+select pg_temp.expect_state('invalid summary direction rejected',$q$select public.fiscal_document_summary_direction('32000000-0000-4000-8000-000000000001','2026-12-01','all')$q$,'22023');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+insert into results select 'issued document invisible to another tenant', (select count(*) from public.fiscal_documents where direction='issued')=0;
+select pg_temp.expect_state('issued summary inaccessible across tenant',$q$select public.fiscal_document_summary_direction('32000000-0000-4000-8000-000000000001','2026-12-01','issued')$q$,'42501');
+reset role;
 set local role anon;
 select pg_temp.expect_state('anonymous cannot read catalog',$q$select * from public.fiscal_suppliers$q$,'42501');
+select pg_temp.expect_state('anonymous cannot read issued summary',$q$select public.fiscal_document_summary_direction('32000000-0000-4000-8000-000000000001','2026-12-01','issued')$q$,'42501');
 select pg_temp.expect_state('anonymous cannot read summary',$q$select public.fiscal_document_summary('32000000-0000-4000-8000-000000000001','2026-12-01')$q$,'42501');
 reset role;
 

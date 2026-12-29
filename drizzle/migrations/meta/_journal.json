@@ -57,6 +57,13 @@
       "when": 1798543151045,
       "tag": "0008_fiscal_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798565669856,
+      "tag": "0009_fiscal_issued_nfe",
+      "breakpoints": true
     }
   ]
 }

@@ -30,7 +30,10 @@ type FiscalDocumentRow = {
   number: string;
   issuer_cnpj: string;
   issuer_name: string;
-  recipient_cnpj: string;
+  recipient_cnpj: string | null;
+  direction: "received" | "issued";
+  recipient_kind: "CNPJ" | "CPF";
+  operation_type: "0" | "1" | null;
   protocol: string;
   status_code: string;
   invoice_total: number;
@@ -357,6 +360,10 @@ export type Database = {
         Returns: Json;
       };
       fiscal_document_summary: { Args: { _company_id: string; _period: string }; Returns: Json };
+      fiscal_document_summary_direction: {
+        Args: { _company_id: string; _period: string; _direction: "received" | "issued" };
+        Returns: Json;
+      };
 
       can_provision_company_member: { Args: { _company_id: string }; Returns: boolean };
       can_provision_company_member_v2: { Args: { _company_id: string }; Returns: boolean };

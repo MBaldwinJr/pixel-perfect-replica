@@ -1,3 +1,4 @@
+import type { FiscalDirection } from "@/domain/fiscal-schema";
 import { useState, type ReactNode } from "react";
 import { AlertCircle, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -120,6 +121,29 @@ export function PeriodField({
           if (/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)) onChange(e.target.value);
         }}
       />
+    </div>
+  );
+}
+
+export function DirectionField({
+  value,
+  onChange,
+}: {
+  readonly value: FiscalDirection;
+  readonly onChange: (value: FiscalDirection) => void;
+}) {
+  return (
+    <div className="grid gap-1.5 sm:w-48">
+      <Label htmlFor="fiscal-direction">Tipo de NF-e</Label>
+      <select
+        id="fiscal-direction"
+        className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+        value={value}
+        onChange={(e) => onChange(e.target.value as FiscalDirection)}
+      >
+        <option value="received">Recebidas</option>
+        <option value="issued">Emitidas</option>
+      </select>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import type { ProductOutput, SupplierOutput } from "@/domain/fiscal-schema";
+import type { ProductOutput, SupplierOutput, FiscalDirection } from "@/domain/fiscal-schema";
 import { z } from "zod";
 
 export type Supplier = Tables<"fiscal_suppliers">;
@@ -67,12 +67,18 @@ export async function saveProduct(companyId: string, input: ProductOutput, id?: 
     );
   if (!data) throw new Error("Nenhum produto salvo. Verifique as permissões.");
 }
-export async function fetchDocuments(companyId: string, page: number, period: string) {
+export async function fetchDocuments(
+  companyId: string,
+  page: number,
+  period: string,
+  direction: FiscalDirection,
+) {
   const { start, end } = periodBounds(period);
   let query = supabase
     .from("fiscal_documents")
     .select("*", { count: "exact" })
-    .eq("company_id", companyId);
+    .eq("company_id", companyId)
+    .eq("direction", direction);
   if (period) query = query.gte("issue_date", start).lt("issue_date", end);
   const { data, error, count } = await query
     .order("issue_date", { ascending: false })
@@ -121,10 +127,15 @@ const summarySchema = z.object({
     cbs: taxEvidence,
   }),
 });
-export async function fetchFiscalSummary(companyId: string, period: string) {
-  const { data, error } = await supabase.rpc("fiscal_document_summary", {
+export async function fetchFiscalSummary(
+  companyId: string,
+  period: string,
+  direction: FiscalDirection,
+) {
+  const { data, error } = await supabase.rpc("fiscal_document_summary_direction", {
     _company_id: companyId,
     _period: periodBounds(period).start,
+    _direction: direction,
   });
   if (error) throw new Error(error.message);
   return summarySchema.parse(data);
