@@ -9,7 +9,11 @@ import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import postgres from "postgres";
-import { syntheticAgnePdf, syntheticAgneSupplierPdf } from "./agne-fixture.mjs";
+import {
+  syntheticAgnePdf,
+  syntheticAgneSupplierPdf,
+  syntheticAgneStockPdf,
+} from "./agne-fixture.mjs";
 
 assert.equal(process.env.CI, "true");
 assert.equal(process.env.PGHOST, "127.0.0.1");
@@ -393,6 +397,33 @@ try {
   await confirmAgne.click();
   await visible(admin.page.getByText("Relatório já registrado (idêntico).", { exact: true }));
   pass("AGNE PDF worker preview, signed cost snapshot, explicit confirmation and idempotent retry");
+  await tab(admin.page, "Estoque AGNE").click();
+  const stockPdf = {
+    name: "synthetic-stock.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgneStockPdf(),
+  };
+  await admin.page.getByLabel("PDF de estoque").setInputFiles(stockPdf);
+  await visible(admin.page.getByText("1 produtos", { exact: false }).first());
+  const confirmStock = button(admin.page, "Confirmar importação de estoque");
+  assert.equal(await confirmStock.isDisabled(), true);
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmStock.click();
+  await visible(admin.page.getByText("1 produtos de estoque registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto estoque sintético", { exact: true }));
+  await visible(
+    admin.page.getByText("1 de 1 códigos encontrados · 0 sem correspondência.", { exact: true }),
+  );
+  await admin.page.getByLabel("Filtro de saldo").selectOption("negative");
+  await visible(admin.page.getByText("Produto estoque sintético", { exact: true }));
+  await admin.page.getByLabel("PDF de estoque").setInputFiles(stockPdf);
+  await visible(confirmStock);
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmStock.click();
+  await visible(
+    admin.page.getByText("Relatório de estoque já registrado (idêntico).", { exact: true }),
+  );
+  pass("AGNE stock PDF actual browser path, signed balance, catalog coverage and idempotent retry");
 
   const now = new Date();
   const period = now.toISOString().slice(0, 7);

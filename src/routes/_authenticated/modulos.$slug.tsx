@@ -7,6 +7,7 @@ import { SuppliersPanel, ProductsPanel } from "@/features/fiscal/catalog-panels"
 import { DocumentsPanel } from "@/features/fiscal/documents-panel";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { AgneSuppliersPanel } from "@/features/fiscal/agne-suppliers-panel";
+import { AgneStockPanel } from "@/features/fiscal/agne-stock-panel";
 import { AgneCatalogPanel } from "@/features/fiscal/agne-catalog-panel";
 import { TaxEvidencePanel } from "@/features/fiscal/tax-evidence-panel";
 
@@ -77,12 +78,20 @@ function PlannedModulePage() {
               <TabsList>
                 <TabsTrigger value="manual">Cadastro manual</TabsTrigger>
                 <TabsTrigger value="agne">Catálogo AGNE</TabsTrigger>
+                <TabsTrigger value="stock">Estoque AGNE</TabsTrigger>
               </TabsList>
               <TabsContent value="manual">
                 <ProductsPanel companyId={company.id} canEdit={canEdit} />
               </TabsContent>
               <TabsContent value="agne">
                 <AgneCatalogPanel
+                  companyId={company.id}
+                  companyName={company.legal_name}
+                  canImport={canImport}
+                />
+              </TabsContent>
+              <TabsContent value="stock">
+                <AgneStockPanel
                   companyId={company.id}
                   companyName={company.legal_name}
                   canImport={canImport}

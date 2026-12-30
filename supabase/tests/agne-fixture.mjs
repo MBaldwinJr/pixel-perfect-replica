@@ -100,3 +100,56 @@ export function syntheticAgneSupplierPdf() {
   ];
   return syntheticPdf(fields, 595.32, 841.92);
 }
+
+export function syntheticAgneStockPdf() {
+  const y = 515.9499,
+    t = y - 28.3465;
+  const number = (s, end, row) => [s, end - s.length * 5, row];
+  return syntheticPdf(
+    [
+      ["1 - Empresa sintética", 14.2, 566.97],
+      ["Relatório Estoque Produto", 14.2, 552.8],
+      ["Data", 425.22, 566.97],
+      [": 01/12/2026 às 12:00:00", 460.25, 566.97],
+      ...[
+        [14.2, "Código Descrição"],
+        [277.66, "Referencia"],
+        [340.19, "Cod.Barra"],
+        [411.05, "UND"],
+        [442.4, "Estoque"],
+        [498.32, "Custo"],
+        [534.8, "Total C"],
+        [586.96, "Atacado"],
+        [634.61, "Total A"],
+        [693.96, "Varejo"],
+        [733.82, "Total V"],
+        [779.56, "Flag"],
+      ].map(([x, s]) => [s, x, 535.79, 6]),
+      ["Relatório : [ 5055 ]", 14.2, 17.05],
+      ["Página : 1", 510.27, 17.05],
+      ["00123", 14.2, y],
+      ["Produto estoque sintético", 51.05, y],
+      ["UN", 411.05, y],
+      ["L", 788.06, y],
+      ...[
+        ["-2,00", 481.9138],
+        ["3,00", 527.2681],
+        ["-6,00", 569.7878],
+        ["0,00", 626.4807],
+        ["0,00", 669.0004],
+        ["4,50", 725.6933],
+        ["-9,00", 768.213],
+      ].map(([s, e]) => number(s, e, y)),
+      ["Totais", 425.22, t],
+      number("-6,01", 569.7908, t),
+      number("0,00", 654.8301, t),
+      number("-9,00", 751.2081, t),
+      ["Totais Estoque Por Loja", 425.22, t - 17.0078],
+      number("1", 14.2, t - 28.3464),
+      ["Empresa sintética", 51.05, t - 28.3464],
+      number("-2,00", 481.9168, t - 28.3464),
+    ],
+    841.92,
+    595.32,
+  );
+}

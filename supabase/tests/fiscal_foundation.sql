@@ -199,6 +199,50 @@ set local role anon;
 select pg_temp.expect_state('supplier AGNE anonymous denied',$q$select * from public.fiscal_erp_supplier_rows$q$,'42501');
 reset role;
 
+
+-- AGNE 5055: signed balances and declared totals remain immutable.
+create temp table agne_stock_fixture(data jsonb);
+grant select on agne_stock_fixture to service_role;
+insert into agne_stock_fixture values ('[
+ {"sku":"001","description":"Synthetic negative","reference":null,"reference_joined":true,"barcode":null,"unit":"UN","quantity":"-2.00","unit_cost":"3.00","total_cost":"-6.00","wholesale_price":"0.00","total_wholesale":"0.00","retail_price":"4.50","total_retail":"-9.00","flag":"L","source_page":1},
+ {"sku":"002","description":"Synthetic zero cost","reference":null,"reference_joined":false,"barcode":null,"unit":"MT","quantity":"3.00","unit_cost":"0.00","total_cost":"0.00","wholesale_price":"0.00","total_wholesale":"0.00","retail_price":"5.00","total_retail":"15.00","flag":"L","source_page":1}
+]');
+set local role service_role;
+insert into results select 'stock first import',(public.import_agne_stock_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'1 - Test company',1,'["2026-12-01T12:00:00"]'::jsonb,'{"store_code":"1","store_name":"Test store","reported_quantity":"1.00","reported_cost":"-5.99","reported_wholesale":"0.00","reported_retail":"6.00"}'::jsonb,(select data from agne_stock_fixture)))->>'outcome'='imported';
+insert into results select 'stock retry idempotent',(public.import_agne_stock_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'1 - Test company',1,'["2026-12-01T12:00:00"]'::jsonb,'{"store_code":"1","store_name":"Test store","reported_quantity":"1.00","reported_cost":"-5.99","reported_wholesale":"0.00","reported_retail":"6.00"}'::jsonb,(select data from agne_stock_fixture)))->>'outcome'='duplicate';
+select pg_temp.expect_state('stock conflict',$q$select public.import_agne_stock_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'1 - Test company',1,'["2026-12-01T12:00:00"]'::jsonb,'{"store_code":"1","store_name":"Test store","reported_quantity":"1.00","reported_cost":"-5.99","reported_wholesale":"0.00","reported_retail":"6.00"}'::jsonb,(select jsonb_set(data,'{0,total_cost}','"-6.01"') from agne_stock_fixture))$q$,'23505');
+select pg_temp.expect_state('stock duplicate SKU rolls back',$q$select public.import_agne_stock_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'1 - Test company',1,'["2026-12-01T12:00:00"]'::jsonb,'{"store_code":"1","store_name":"Test store","reported_quantity":"1.00","reported_cost":"-5.99","reported_wholesale":"0.00","reported_retail":"6.00"}'::jsonb,(select data||data from agne_stock_fixture))$q$,'23505');
+select pg_temp.expect_state('stock invalid scale',$q$select public.import_agne_stock_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'1 - Test company',1,'["2026-12-01T12:00:00"]'::jsonb,'{"store_code":"1","store_name":"Test store","reported_quantity":"1.00","reported_cost":"-5.99","reported_wholesale":"0.00","reported_retail":"6.00"}'::jsonb,(select jsonb_set(data,'{0,total_cost}','"-6.001"') from agne_stock_fixture))$q$,'22023');
+select pg_temp.expect_state('stock unknown key',$q$select public.import_agne_stock_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'1 - Test company',1,'["2026-12-01T12:00:00"]'::jsonb,'{"store_code":"1","store_name":"Test store","reported_quantity":"1.00","reported_cost":"-5.99","reported_wholesale":"0.00","reported_retail":"6.00"}'::jsonb,(select jsonb_set(data,'{0,extra}','"x"') from agne_stock_fixture))$q$,'22023');
+select pg_temp.expect_state('stock invalid page date',$q$select public.import_agne_stock_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'1 - Test company',1,'[]'::jsonb,'{"store_code":"1","store_name":"Test store","reported_quantity":"1.00","reported_cost":"-5.99","reported_wholesale":"0.00","reported_retail":"6.00"}'::jsonb,(select data from agne_stock_fixture))$q$,'22023');
+select pg_temp.expect_state('stock invalid store',$q$select public.import_agne_stock_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'1 - Test company',1,'["2026-12-01T12:00:00"]'::jsonb,'{"store_code":"2","store_name":"Test store","reported_quantity":"1.00","reported_cost":"-5.99","reported_wholesale":"0.00","reported_retail":"6.00"}'::jsonb,(select data from agne_stock_fixture))$q$,'22023');
+select pg_temp.expect_state('stock wrong company actor',$q$select public.import_agne_stock_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000003',repeat('b',64),'1 - Test company',1,'["2026-12-01T12:00:00"]'::jsonb,'{"store_code":"1","store_name":"Test store","reported_quantity":"1.00","reported_cost":"-5.99","reported_wholesale":"0.00","reported_retail":"6.00"}'::jsonb,(select data from agne_stock_fixture))$q$,'42501');
+
+insert into results select 'stock aggregate exact and original preserved', (select count(*) from public.fiscal_erp_stock_imports)=1
+ and exists(select 1 from public.fiscal_erp_stock_imports where rows_cost=-6.00 and reported_cost=-5.99 and rows_retail=6 and negative_count=1 and positive_count=1 and positive_zero_cost_count=1 and joined_reference_count=1)
+ and (select count(*) from public.fiscal_erp_stock_rows)=2;
+reset role;
+insert into results select 'stock audit and catalog intact',(select count(*) from public.audit_logs where entity='fiscal_erp_stock_imports')=1 and (select count(*) from public.fiscal_erp_product_rows)=1;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into results select 'stock admin reads rows',(select count(*) from public.fiscal_erp_stock_rows)=2;
+insert into results select 'stock catalog coverage', (s->>'matched')::int=1 and (s->>'unmatched')::int=1
+from (select public.agne_stock_catalog_coverage('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_stock_imports),(select id from public.fiscal_erp_product_imports)) s) q;
+select pg_temp.expect_state('stock browser cannot import',$q$select public.import_agne_stock_report(null,null,null,null,null,null,null,null)$q$,'42501');
+select pg_temp.expect_state('stock browser cannot overwrite',$q$update public.fiscal_erp_stock_rows set quantity=0$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+insert into results select 'stock auditor reads rows',(select count(*) from public.fiscal_erp_stock_rows)=2;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+insert into results select 'stock tenant isolation',(select count(*) from public.fiscal_erp_stock_rows)=0 and (select count(*) from public.fiscal_erp_stock_imports)=0;
+select pg_temp.expect_state('stock foreign coverage denied',$q$select public.agne_stock_catalog_coverage('32000000-0000-4000-8000-000000000001',null,null)$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000005","role":"authenticated"}',true);
+insert into results select 'stock commercial cannot see costs',(select count(*) from public.fiscal_erp_stock_rows)=0;
+reset role;
+set local role anon;
+select pg_temp.expect_state('stock anonymous denied',$q$select * from public.fiscal_erp_stock_rows$q$,'42501');
+reset role;
+
+
 do $$
 declare r record;
 begin

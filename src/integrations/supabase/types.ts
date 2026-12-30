@@ -88,6 +88,43 @@ type AgneImportRow = {
   imported_by: string;
   imported_at: string;
 };
+type AgneStockImportRow = AgneImportRow & {
+  page_dates: string[];
+  store_code: string;
+  store_name: string;
+  reported_quantity: number;
+  reported_cost: number;
+  reported_wholesale: number;
+  reported_retail: number;
+  rows_quantity: number;
+  rows_cost: number;
+  rows_wholesale: number;
+  rows_retail: number;
+  positive_count: number;
+  negative_count: number;
+  zero_count: number;
+  positive_zero_cost_count: number;
+  joined_reference_count: number;
+};
+type AgneStockRow = {
+  company_id: string;
+  import_id: string;
+  sku: string;
+  description: string;
+  reference: string | null;
+  reference_joined: boolean;
+  barcode: string | null;
+  unit: string;
+  quantity: number;
+  unit_cost: number;
+  total_cost: number;
+  wholesale_price: number;
+  total_wholesale: number;
+  retail_price: number;
+  total_retail: number;
+  flag: string;
+  source_page: number;
+};
 type AgneSupplierImportRow = AgneImportRow & { report_date: string };
 type AgneSupplierRow = {
   company_id: string;
@@ -136,6 +173,13 @@ export type Database = {
     Tables: {
       fiscal_suppliers: FiscalCatalogTable<FiscalSupplierRow>;
       fiscal_products: FiscalCatalogTable<FiscalProductRow>;
+      fiscal_erp_stock_imports: {
+        Row: AgneStockImportRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      fiscal_erp_stock_rows: { Row: AgneStockRow; Insert: never; Update: never; Relationships: [] };
       fiscal_erp_supplier_imports: {
         Row: AgneSupplierImportRow;
         Insert: never;
@@ -425,6 +469,23 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      import_agne_stock_report: {
+        Args: {
+          _company_id: string;
+          _actor_id: string;
+          _source_hash: string;
+          _report_company: string;
+          _page_count: number;
+          _page_dates: Json;
+          _summary: Json;
+          _rows: Json;
+        };
+        Returns: Json;
+      };
+      agne_stock_catalog_coverage: {
+        Args: { _company_id: string; _stock_id: string; _product_id: string };
+        Returns: Json;
+      };
       import_agne_supplier_report: {
         Args: {
           _company_id: string;

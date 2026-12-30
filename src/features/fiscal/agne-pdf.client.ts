@@ -8,6 +8,7 @@ import {
   type PdfText,
 } from "@/domain/agne-catalog";
 
+import { agneStockImportSchema, parseAgneStockPage, type StockSummary } from "@/domain/agne-stock";
 import { agneSupplierImportSchema, parseAgneSupplierPage } from "@/domain/agne-suppliers";
 
 async function readReport<Row>(
@@ -16,10 +17,11 @@ async function readReport<Row>(
     page: number,
     width: number,
     height: number,
-  ) => { company: string; rows: Row[]; date?: string },
+  ) => { company: string; rows: Row[]; date?: string; summary?: StockSummary | undefined },
   file: File,
   companyId: string,
   onProgress: (done: number, total: number) => void,
+  stock = false,
 ) {
   if (file.size < 1 || file.size > MAX_AGNE_PDF_BYTES)
     throw new Error("Selecione um PDF de até 20 MiB.");
@@ -45,6 +47,8 @@ async function readReport<Row>(
       throw new Error("Relatório deve ter de 1 a 400 páginas.");
     const rows: Row[] = [];
     let reportDate: string | undefined;
+    const pageDates: string[] = [];
+    let summary: StockSummary | undefined;
     let reportCompany = "";
     onProgress(0, doc.numPages);
     for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
@@ -71,9 +75,15 @@ async function readReport<Row>(
       );
       if (reportCompany && reportCompany !== parsed.company)
         throw new Error("Identificação da empresa mudou entre as páginas.");
-      if (pageNo > 1 && reportDate !== parsed.date)
+      if (!stock && pageNo > 1 && reportDate !== parsed.date)
         throw new Error("Data do relatório mudou entre as páginas.");
       reportDate = parsed.date;
+      if (stock) {
+        if (!parsed.date || (pageNo === doc.numPages) !== !!parsed.summary)
+          throw new Error("Resumo final ou data ausente/inválido.");
+        pageDates.push(parsed.date);
+        summary = parsed.summary;
+      }
       reportCompany = parsed.company;
       rows.push(...parsed.rows);
       if (rows.length > MAX_AGNE_ROWS) throw new Error("Limite de 20 mil produtos excedido.");
@@ -86,7 +96,7 @@ async function readReport<Row>(
       companyId,
       sourceHash,
       reportCompany,
-      reportDate,
+      ...(stock ? { pageDates, summary } : { reportDate }),
       pageCount: doc.numPages,
       rows,
     };
@@ -109,5 +119,15 @@ export async function readAgneSupplierReport(
 ) {
   return agneSupplierImportSchema.parse(
     await readReport(parseAgneSupplierPage, file, companyId, onProgress),
+  );
+}
+
+export async function readAgneStockReport(
+  file: File,
+  companyId: string,
+  onProgress: (done: number, total: number) => void,
+) {
+  return agneStockImportSchema.parse(
+    await readReport(parseAgneStockPage, file, companyId, onProgress, true),
   );
 }
