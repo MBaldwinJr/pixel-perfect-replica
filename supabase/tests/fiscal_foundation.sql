@@ -243,6 +243,51 @@ select pg_temp.expect_state('stock anonymous denied',$q$select * from public.fis
 reset role;
 
 
+
+-- AGNE sales report: original totals, exact decimal quantity, ABC and snapshot joins.
+create temp table agne_sales_fixture(data jsonb);
+grant select on agne_sales_fixture to service_role;
+insert into agne_sales_fixture values ('[{"sku": "001", "description": "Synthetic sales product", "gross_sales": "100.00", "discount": "10.00", "discount_rate": "10.00", "returns": "5.00", "freight": "2.00", "cost": "50.00", "result": "36.00", "result_rate": "41.86", "customer_count": "2", "avg_ticket": "43.00", "avg_price": "10.00", "quantity": "8.125", "net_sales": "86.00", "source_row": 3}, {"sku": "003", "description": "Synthetic sales unmatched", "gross_sales": "12.00", "discount": "0.00", "discount_rate": "0.00", "returns": "0.00", "freight": "0.00", "cost": "14.00", "result": "-2.00", "result_rate": "-16.67", "customer_count": "1", "avg_ticket": "12.00", "avg_price": "12.00", "quantity": "1.000", "net_sales": "12.00", "source_row": 4}]');
+set local role service_role;
+insert into results select 'sales first import',(public.import_agne_sales_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'2026-01-01','2026-12-30','{"gross_sales": "112.00", "discount": "10.00", "returns": "5.00", "freight": "2.00", "cost": "64.00", "result": "34.00", "customer_count": "3", "avg_ticket": "55.00", "avg_price": "22.00", "quantity": "9.130", "net_sales": "98.00"}'::jsonb,(select data from agne_sales_fixture)))->>'outcome'='imported';
+insert into results select 'sales retry idempotent',(public.import_agne_sales_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'2026-01-01','2026-12-30','{"gross_sales": "112.00", "discount": "10.00", "returns": "5.00", "freight": "2.00", "cost": "64.00", "result": "34.00", "customer_count": "3", "avg_ticket": "55.00", "avg_price": "22.00", "quantity": "9.130", "net_sales": "98.00"}'::jsonb,(select data from agne_sales_fixture)))->>'outcome'='duplicate';
+select pg_temp.expect_state('sales conflict',$q$select public.import_agne_sales_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'2026-01-01','2026-12-30','{"gross_sales": "112.00", "discount": "10.00", "returns": "5.00", "freight": "2.00", "cost": "64.00", "result": "34.00", "customer_count": "3", "avg_ticket": "55.00", "avg_price": "22.00", "quantity": "9.130", "net_sales": "98.00"}'::jsonb,(select jsonb_set(data,'{0,result}','"36.01"') from agne_sales_fixture))$q$,'23505');
+select pg_temp.expect_state('sales duplicate SKU rolls back',$q$select public.import_agne_sales_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'2026-01-01','2026-12-30','{"gross_sales": "112.00", "discount": "10.00", "returns": "5.00", "freight": "2.00", "cost": "64.00", "result": "34.00", "customer_count": "3", "avg_ticket": "55.00", "avg_price": "22.00", "quantity": "9.130", "net_sales": "98.00"}'::jsonb,(select jsonb_set(data,'{1,sku}','"001"') from agne_sales_fixture))$q$,'23505');
+select pg_temp.expect_state('sales invalid quantity precision',$q$select public.import_agne_sales_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'2026-01-01','2026-12-30','{"gross_sales": "112.00", "discount": "10.00", "returns": "5.00", "freight": "2.00", "cost": "64.00", "result": "34.00", "customer_count": "3", "avg_ticket": "55.00", "avg_price": "22.00", "quantity": "9.130", "net_sales": "98.00"}'::jsonb,(select jsonb_set(data,'{0,quantity}','"8.1259"') from agne_sales_fixture))$q$,'22023');
+select pg_temp.expect_state('sales unknown key',$q$select public.import_agne_sales_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'2026-01-01','2026-12-30','{"gross_sales": "112.00", "discount": "10.00", "returns": "5.00", "freight": "2.00", "cost": "64.00", "result": "34.00", "customer_count": "3", "avg_ticket": "55.00", "avg_price": "22.00", "quantity": "9.130", "net_sales": "98.00"}'::jsonb,(select jsonb_set(data,'{0,extra}','"x"') from agne_sales_fixture))$q$,'22023');
+select pg_temp.expect_state('sales wrong period',$q$select public.import_agne_sales_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'2026-01-01','2025-12-31','{"gross_sales": "112.00", "discount": "10.00", "returns": "5.00", "freight": "2.00", "cost": "64.00", "result": "34.00", "customer_count": "3", "avg_ticket": "55.00", "avg_price": "22.00", "quantity": "9.130", "net_sales": "98.00"}'::jsonb,(select data from agne_sales_fixture))$q$,'22023');
+select pg_temp.expect_state('sales wrong actor',$q$select public.import_agne_sales_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000003',repeat('b',64),'2026-01-01','2026-12-30','{"gross_sales": "112.00", "discount": "10.00", "returns": "5.00", "freight": "2.00", "cost": "64.00", "result": "34.00", "customer_count": "3", "avg_ticket": "55.00", "avg_price": "22.00", "quantity": "9.130", "net_sales": "98.00"}'::jsonb,(select data from agne_sales_fixture))$q$,'42501');
+select pg_temp.expect_state('sales missing source row',$q$select public.import_agne_sales_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'2026-01-01','2026-12-30','{"gross_sales": "112.00", "discount": "10.00", "returns": "5.00", "freight": "2.00", "cost": "64.00", "result": "34.00", "customer_count": "3", "avg_ticket": "55.00", "avg_price": "22.00", "quantity": "9.130", "net_sales": "98.00"}'::jsonb,(select jsonb_set(data,'{1,source_row}','5') from agne_sales_fixture))$q$,'22023');
+
+insert into results select 'sales exact totals, ABC and sign',
+ (select count(*) from public.fiscal_erp_sales_imports)=1
+ and exists(select 1 from public.fiscal_erp_sales_imports where (summary->>'quantity')::numeric=9.130 and (row_sums->>'quantity')::numeric=9.125 and (row_sums->>'net_sales')::numeric=98 and (stats->>'net_mismatch')::int=1)
+ and exists(select 1 from public.fiscal_erp_sales_rows where sku='001' and abc_class='A' and quantity=8.125)
+ and exists(select 1 from public.fiscal_erp_sales_rows where sku='003' and abc_class='B' and result=-2);
+reset role;
+insert into results select 'sales one audit and stock intact',(select count(*) from public.audit_logs where entity='fiscal_erp_sales_imports')=1 and (select count(*) from public.fiscal_erp_stock_rows)=2;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into results select 'sales admin reads',(select count(*) from public.fiscal_erp_sales_rows)=2;
+insert into results select 'sales catalog match', (s->>'matched')::int=1 and (s->>'unmatched')::int=1
+ from (select public.agne_sales_catalog_coverage('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_sales_imports),(select id from public.fiscal_erp_product_imports)) s) q;
+insert into results select 'sales stock review distinguishes absent and matched', (s->>'matched')::int=1 and (s->>'sales_unmatched')::int=1 and (s->>'stock_absent')::int=1 and (s->>'sold_nonpositive_stock')::int=1 and jsonb_array_length(s->'top_rows')=1
+ from (select public.agne_sales_stock_review('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_sales_imports),(select id from public.fiscal_erp_stock_imports)) s) q;
+insert into results select 'sales ABC aggregate',(select jsonb_array_length(public.agne_sales_abc('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_sales_imports))))=2;
+select pg_temp.expect_state('sales browser cannot import',$q$select public.import_agne_sales_report(null,null,null,null,null,null,null)$q$,'42501');
+select pg_temp.expect_state('sales browser cannot overwrite',$q$update public.fiscal_erp_sales_rows set net_sales=0$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+insert into results select 'sales auditor reads',(select count(*) from public.fiscal_erp_sales_rows)=2;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+insert into results select 'sales tenant isolation',(select count(*) from public.fiscal_erp_sales_rows)=0 and (select count(*) from public.fiscal_erp_sales_imports)=0;
+select pg_temp.expect_state('sales foreign review denied',$q$select public.agne_sales_stock_review('32000000-0000-4000-8000-000000000001',null,null)$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000005","role":"authenticated"}',true);
+insert into results select 'sales commercial cannot read costs',(select count(*) from public.fiscal_erp_sales_rows)=0;
+reset role;
+set local role anon;
+select pg_temp.expect_state('sales anonymous denied',$q$select * from public.fiscal_erp_sales_rows$q$,'42501');
+reset role;
+
 do $$
 declare r record;
 begin

@@ -88,6 +88,42 @@ type AgneImportRow = {
   imported_by: string;
   imported_at: string;
 };
+type AgneSalesImportRow = {
+  id: string;
+  company_id: string;
+  period_start: string;
+  period_end: string;
+  row_count: number;
+  summary: Json;
+  row_sums: Json;
+  stats: Json;
+  source_sha256: string;
+  rows_digest: string;
+  imported_at: string;
+  imported_by: string;
+};
+type AgneSalesRow = {
+  company_id: string;
+  import_id: string;
+  sku: string;
+  description: string;
+  gross_sales: number;
+  discount: number;
+  discount_rate: number;
+  returns: number;
+  freight: number;
+  cost: number;
+  result: number;
+  result_rate: number;
+  customer_count: number;
+  avg_ticket: number;
+  avg_price: number;
+  quantity: number;
+  net_sales: number;
+  source_row: number;
+  abc_class: "A" | "B" | "C" | "N";
+  abc_rank: number;
+};
 type AgneStockImportRow = AgneImportRow & {
   page_dates: string[];
   store_code: string;
@@ -173,6 +209,13 @@ export type Database = {
     Tables: {
       fiscal_suppliers: FiscalCatalogTable<FiscalSupplierRow>;
       fiscal_products: FiscalCatalogTable<FiscalProductRow>;
+      fiscal_erp_sales_imports: {
+        Row: AgneSalesImportRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      fiscal_erp_sales_rows: { Row: AgneSalesRow; Insert: never; Update: never; Relationships: [] };
       fiscal_erp_stock_imports: {
         Row: AgneStockImportRow;
         Insert: never;
@@ -469,6 +512,27 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      import_agne_sales_report: {
+        Args: {
+          _company_id: string;
+          _actor_id: string;
+          _source_hash: string;
+          _period_start: string;
+          _period_end: string;
+          _summary: Json;
+          _rows: Json;
+        };
+        Returns: Json;
+      };
+      agne_sales_abc: { Args: { _company_id: string; _sales_id: string }; Returns: Json };
+      agne_sales_catalog_coverage: {
+        Args: { _company_id: string; _sales_id: string; _product_id: string };
+        Returns: Json;
+      };
+      agne_sales_stock_review: {
+        Args: { _company_id: string; _sales_id: string; _stock_id: string };
+        Returns: Json;
+      };
       import_agne_stock_report: {
         Args: {
           _company_id: string;

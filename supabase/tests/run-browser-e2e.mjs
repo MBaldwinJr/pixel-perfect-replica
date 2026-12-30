@@ -1,3 +1,4 @@
+import { syntheticAgneSalesXlsx } from "./agne-sales-fixture.mjs";
 // Real browser + real Auth, REST and SMTP, strictly within an ephemeral CI runner.
 // This is deliberately a Node script, not a Vitest/JSDOM test.
 import assert from "node:assert/strict";
@@ -424,6 +425,41 @@ try {
     admin.page.getByText("Relatório de estoque já registrado (idêntico).", { exact: true }),
   );
   pass("AGNE stock PDF actual browser path, signed balance, catalog coverage and idempotent retry");
+  await tab(admin.page, "Vendas AGNE").click();
+  const salesFile = {
+    name: "synthetic-sales.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: syntheticAgneSalesXlsx(),
+  };
+  await admin.page.getByLabel("XLSX de vendas").setInputFiles(salesFile);
+  const confirmSales = button(admin.page, "Confirmar importação de vendas");
+  await visible(confirmSales);
+  assert.ok(await confirmSales.isDisabled());
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmSales.click();
+  await visible(admin.page.getByText("1 produtos de vendas registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto vendas sintético", { exact: true }));
+  await visible(
+    admin.page.getByText("1 códigos encontrados no catálogo · 0 ausentes.", { exact: true }),
+  );
+  await visible(
+    admin.page.getByText(
+      "1 códigos de vendas encontrados no estoque · 0 ausentes · 1 com venda positiva e saldo não positivo.",
+      { exact: true },
+    ),
+  );
+  await admin.page.getByLabel("Filtro de vendas").selectOption("A");
+  await visible(admin.page.getByText("Produto vendas sintético", { exact: true }));
+  await admin.page.getByLabel("XLSX de vendas").setInputFiles(salesFile);
+  await visible(confirmSales);
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmSales.click();
+  await visible(
+    admin.page.getByText("Relatório de vendas já registrado (idêntico).", { exact: true }),
+  );
+  pass(
+    "AGNE sales compressed XLSX upload, period totals, ABC, inventory and catalog links, duplicate protection",
+  );
 
   const now = new Date();
   const period = now.toISOString().slice(0, 7);
