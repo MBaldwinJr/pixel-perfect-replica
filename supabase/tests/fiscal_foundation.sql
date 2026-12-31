@@ -318,6 +318,48 @@ set local role anon;
 select pg_temp.expect_state('movement anonymous denied',$q$select * from public.fiscal_erp_movement_rows$q$,'42501');
 reset role;
 
+-- Historical AGNE positions: immutable printed values, tenant identity and boundary checks.
+create temp table agne_position_fixture(data jsonb,summary jsonb);
+grant select on agne_position_fixture to service_role;
+insert into agne_position_fixture values ('[
+ {"sku":"001","description":"Synthetic opening","unit":"UN","quantity":"10.00","unit_value":"2.00","reported_total":"20.00","joined_fields":false,"source_page":1},
+ {"sku":"002","description":"Synthetic large","unit":"UN","quantity":"50000.00","unit_value":"1.00","reported_total":"50000.00","joined_fields":true,"source_page":1},
+ {"sku":"003","description":"Synthetic without cost","unit":"UN","quantity":"3.00","unit_value":"0.00","reported_total":"0.00","joined_fields":false,"source_page":1},
+ {"sku":"004","description":"Synthetic negative","unit":"UN","quantity":"-1.00","unit_value":"2.00","reported_total":"-2.00","joined_fields":false,"source_page":1}
+]','{"position_date":"2025-12-31","valuation":"Última Compra","scope":"Sem Filtro de Empresa","item_count":4,"declared_quantity":"50012.00","declared_value":"50017.99"}');
+set local role service_role;
+insert into results select 'position first import',(public.import_agne_position_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'P1 tenant A','12345678000195','2026-12-31T10:00:00',1,summary,data))->>'outcome'='imported' from agne_position_fixture;
+insert into results select 'position idempotency',(public.import_agne_position_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'P1 tenant A','12345678000195','2026-12-31T10:00:00',1,summary,data))->>'outcome'='duplicate' from agne_position_fixture;
+select pg_temp.expect_state('position wrong tenant CNPJ',$q$select public.import_agne_position_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'P1 tenant B','11222333000181','2026-12-31T10:00:00',1,summary,data) from agne_position_fixture$q$,'22023');
+select pg_temp.expect_state('position wrong actor',$q$select public.import_agne_position_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000003',repeat('b',64),'P1 tenant A','12345678000195','2026-12-31T10:00:00',1,summary,data) from agne_position_fixture$q$,'42501');
+select pg_temp.expect_state('position wrong total',$q$select public.import_agne_position_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'P1 tenant A','12345678000195','2026-12-31T10:00:00',1,jsonb_set(summary,'{declared_quantity}','"50013.00"'),data) from agne_position_fixture$q$,'22023');
+select pg_temp.expect_state('position duplicate SKU rolls back',$q$select public.import_agne_position_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'P1 tenant A','12345678000195','2026-12-31T10:00:00',1,summary,jsonb_set(data,'{1,sku}','"001"')) from agne_position_fixture$q$,'23505');
+select pg_temp.expect_state('position conflicting digest',$q$select public.import_agne_position_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'P1 tenant A','12345678000195','2026-12-31T10:00:00',1,summary,jsonb_set(data,'{1,description}','"changed"')) from agne_position_fixture$q$,'23505');
+insert into results select 'position original totals and review flags preserved',(select count(*) from public.fiscal_erp_position_imports)=1 and (select count(*) from public.fiscal_erp_position_rows)=4 and exists(select 1 from public.fiscal_erp_position_imports where declared_value=50017.99 and (stats->>'row_value')::numeric=50018 and (stats->>'large')::int=1 and (stats->>'review')::int=3 and (stats->>'without_large')::numeric=18);
+-- A separate synthetic received invoice includes tpNF, while previous legacy
+-- imports without operation_type are intentionally not eligible.
+insert into results select 'position evidence XML fixture',(public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<position-xml/>',data || '{"access_key":"43261211222333000181550010000000031123456780","number":"3","direction":"received","recipient_kind":"CNPJ","operation_type":"1"}'::jsonb))->>'outcome'='imported' from payload;
+reset role;
+insert into results select 'one position audit',(select count(*) from public.audit_logs where entity='fiscal_erp_position_imports')=1;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into results select 'position boundary opening match',(s->>'boundary')='opening' and (s->>'match')::int=1 and (s->>'position_only')::int=3 and (s->>'eligible')::int=1 and (s->>'reference_value')::numeric=20
+ from (select public.agne_position_movement_review('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),(select id from public.fiscal_erp_movement_imports)) s) q;
+insert into results select 'position invoice evidence excludes legacy and issued',(s->>'lines')::int=1 and (s->>'gross_value')::numeric=20.30 and (s->>'gross_weighted_price')::numeric=10.15
+ from (select public.agne_position_invoice_evidence('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001','11222333000181','SKU-F','5102','2026-01-01','2026-12-31') s) q;
+insert into results select 'position invoice evidence wrong external SKU empty',(s->>'lines')::int=0 and s->>'gross_weighted_price' is null
+ from (select public.agne_position_invoice_evidence('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001','11222333000181','OTHER','5102','2026-01-01','2026-12-31') s) q;
+select pg_temp.expect_state('position browser cannot import',$q$select public.import_agne_position_report(null,null,null,null,null,null,null,null,null)$q$,'42501');
+select pg_temp.expect_state('position browser cannot overwrite',$q$update public.fiscal_erp_position_rows set quantity=0$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+insert into results select 'position tenant isolation',(select count(*) from public.fiscal_erp_position_rows)=0 and (select count(*) from public.fiscal_erp_position_imports)=0;
+select pg_temp.expect_state('position foreign comparison denied',$q$select public.agne_position_movement_review('32000000-0000-4000-8000-000000000001',null,null)$q$,'42501');
+select pg_temp.expect_state('position foreign XML evidence denied',$q$select public.agne_position_invoice_evidence('32000000-0000-4000-8000-000000000001',null,'001','11222333000181','SKU-F','5102','2026-01-01','2026-12-31')$q$,'42501');
+reset role;
+set local role anon;
+select pg_temp.expect_state('position anonymous denied',$q$select * from public.fiscal_erp_position_rows$q$,'42501');
+reset role;
+
 do $$
 declare r record;
 begin

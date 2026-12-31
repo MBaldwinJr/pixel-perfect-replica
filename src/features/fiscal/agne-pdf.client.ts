@@ -188,3 +188,93 @@ export async function readAgneMovementReport(
     await task.destroy();
   }
 }
+
+import {
+  MAX_POSITION_BYTES,
+  MAX_POSITION_PAGES,
+  MAX_POSITION_ROWS,
+  parsePositionPage,
+  positionImportSchema,
+  type PositionRow,
+  type PositionSummary,
+} from "@/domain/agne-position";
+export async function readAgnePositionReport(
+  file: File,
+  companyId: string,
+  onProgress: (done: number, total: number) => void,
+) {
+  if (file.size < 1 || file.size > MAX_POSITION_BYTES)
+    throw new Error("Selecione um PDF de posição de estoque de até 65 MiB.");
+  const [pdfjs, { default: workerUrl }] = await Promise.all([
+    import("pdfjs-dist"),
+    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+  ]);
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const buffer = await file.arrayBuffer();
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(buffer),
+    stopAtErrors: true,
+    disableFontFace: true,
+    useSystemFonts: false,
+  });
+  try {
+    const doc = await task.promise;
+    if (doc.numPages < 1 || doc.numPages > MAX_POSITION_PAGES)
+      throw new Error("Relatório deve conter até 500 páginas.");
+    let companyName = "",
+      reportCnpj = "",
+      emittedAt = "",
+      summary: PositionSummary | undefined;
+    const rows: PositionRow[] = [];
+    onProgress(0, doc.numPages);
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n),
+        { items } = await page.getTextContent();
+      const [xMin, yMin, xMax, yMax] = page.view;
+      if (xMin === undefined || yMin === undefined || xMax === undefined || yMax === undefined)
+        throw new Error("Dimensões inválidas.");
+      const r = parsePositionPage(
+        items.flatMap((i) =>
+          "str" in i
+            ? [{ text: i.str, x: i.transform[4], y: i.transform[5], end: i.transform[4] + i.width }]
+            : [],
+        ),
+        n,
+        doc.numPages,
+        xMax - xMin,
+        yMax - yMin,
+      );
+      if (
+        n > 1 &&
+        (r.companyName !== companyName || r.cnpj !== reportCnpj || r.emittedAt !== emittedAt)
+      )
+        throw new Error("Cabeçalhos divergentes.");
+      companyName = r.companyName;
+      reportCnpj = r.cnpj;
+      emittedAt = r.emittedAt;
+      rows.push(...r.rows);
+      if (rows.length > MAX_POSITION_ROWS) throw new Error("Limite de produtos excedido.");
+      if (r.summary) summary = r.summary;
+      page.cleanup();
+      if (n % 10 === 0 || n === doc.numPages) onProgress(n, doc.numPages);
+    }
+    const parsed = positionImportSchema.parse({
+      companyId,
+      sourceHash: hash,
+      companyName,
+      reportCnpj,
+      emittedAt,
+      pageCount: doc.numPages,
+      summary,
+      rows,
+    });
+    if (new TextEncoder().encode(JSON.stringify(parsed)).length > MAX_AGNE_PAYLOAD_BYTES)
+      throw new Error("Relatório excede limite de dados.");
+    return parsed;
+  } finally {
+    await task.destroy();
+  }
+}

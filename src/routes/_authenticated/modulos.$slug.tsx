@@ -7,6 +7,7 @@ import { SuppliersPanel, ProductsPanel } from "@/features/fiscal/catalog-panels"
 import { DocumentsPanel } from "@/features/fiscal/documents-panel";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { AgneSuppliersPanel } from "@/features/fiscal/agne-suppliers-panel";
+import { AgnePositionPanel } from "@/features/fiscal/agne-position-panel";
 import { AgneMovementPanel } from "@/features/fiscal/agne-movement-panel";
 import { AgneSalesPanel } from "@/features/fiscal/agne-sales-panel";
 import { AgneStockPanel } from "@/features/fiscal/agne-stock-panel";
@@ -83,6 +84,7 @@ function PlannedModulePage() {
                 <TabsTrigger value="stock">Estoque AGNE</TabsTrigger>
                 <TabsTrigger value="sales">Vendas AGNE</TabsTrigger>
                 <TabsTrigger value="movement">Movimentação AGNE</TabsTrigger>
+                <TabsTrigger value="position">Posição histórica</TabsTrigger>
               </TabsList>
               <TabsContent value="manual">
                 <ProductsPanel companyId={company.id} canEdit={canEdit} />
@@ -98,6 +100,17 @@ function PlannedModulePage() {
                 <AgneStockPanel
                   companyId={company.id}
                   companyName={company.legal_name}
+                  canImport={canImport}
+                />
+              </TabsContent>
+              <TabsContent value="position">
+                <AgnePositionPanel
+                  companyId={company.id}
+                  companyName={company.legal_name}
+                  companyCnpj={company.cnpj}
+                  canReadInvoices={companyWideRoles.some((role) =>
+                    ["admin", "diretoria", "fiscal", "auditor"].includes(role),
+                  )}
                   canImport={canImport}
                 />
               </TabsContent>

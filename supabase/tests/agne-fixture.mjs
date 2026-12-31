@@ -195,3 +195,52 @@ export function syntheticAgneMovementPdf() {
     595.32,
   );
 }
+
+export function syntheticAgnePositionPdf(cnpj) {
+  const y = 705.75,
+    t = y - 14.25;
+  const money = (s, end, row) => [s, end - s.length * 5, row];
+  const formatted = cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+  return syntheticPdf(
+    [
+      ["Empresa sintética", 102.75, 803.25],
+      ["CNPJ:", 102, 792],
+      [formatted, 129, 791.25],
+      ["Emitido em:", 387.75, 755.25],
+      ["31/12/2026", 443.25, 755.25],
+      ["15:00:00", 515.25, 755.25],
+      ["Relatório de Posição de Estoque", 226.5, 737.25],
+      ...[
+        [36, "Código"],
+        [72, "Nome Produto"],
+        [357.75, "UN"],
+        [390, "Estoque"],
+        [444.75, "Valor"],
+        [493.5, "Total"],
+      ].map(([x, s]) => [s, x, 718.5]),
+      ["00123", 38.25, y],
+      ["Produto posição sintético", 72, y],
+      ["UN", 364.5, y],
+      money("10,00", 424.3, y),
+      money("2,00", 473.8, y),
+      money("20,00", 520.9, y),
+      ["Total Itens:", 39.75, t],
+      ["Tot Estoque", 357.75, t],
+      ["Total", 444.75, t],
+      ["1", 79.5, t - 9],
+      ["10,00", 350.25, t - 9.75],
+      ["R$ 20,00", 421.5, t - 9],
+      ["Filtros:", 30, t - 25.5],
+      ["Listar Geral", 30, t - 35.25],
+      ["Valor utilizado: Última Compra", 30, t - 45],
+      ["Data da Posição:: 31/12/2025", 30, t - 54.75],
+      ["Sem Filtro de Empresa", 30, t - 64.5],
+      ["AGNE - www.agne.com.br", 30.75, 32.25],
+      ["1", 235.5, 32.25],
+      ["/", 245.25, 32.25],
+      ["1", 249.75, 32.25],
+    ],
+    595.5,
+    842.25,
+  );
+}

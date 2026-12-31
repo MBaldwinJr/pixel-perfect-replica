@@ -15,6 +15,7 @@ import {
   syntheticAgneSupplierPdf,
   syntheticAgneStockPdf,
   syntheticAgneMovementPdf,
+  syntheticAgnePositionPdf,
 } from "./agne-fixture.mjs";
 
 assert.equal(process.env.CI, "true");
@@ -487,6 +488,30 @@ try {
   await visible(admin.page.getByText("Relatório já registrado.", { exact: true }));
   pass("AGNE movement actual browser PDF summary, explicit confirmation and idempotency");
 
+  await tab(admin.page, "Posição histórica").click();
+  const positionPdf = {
+    name: "synthetic-position.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgnePositionPdf(cnpj("987654320001")),
+  };
+  await admin.page.getByLabel("PDF de posição de estoque").setInputFiles(positionPdf);
+  const confirmPosition = button(admin.page, "Confirmar importação da posição");
+  await visible(confirmPosition);
+  assert.ok(await confirmPosition.isDisabled());
+  await admin.page.getByRole("checkbox", { name: /Confirmo registrar como evidência/ }).check();
+  await confirmPosition.click();
+  await visible(admin.page.getByText("1 produtos da posição registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto posição sintético", { exact: false }));
+  await admin.page.getByLabel("Movimentação compatível").selectOption({ index: 1 });
+  await admin.page.getByRole("checkbox", { name: /Confirmo que o escopo e as unidades/ }).check();
+  await visible(admin.page.getByText("1 produtos", { exact: true }));
+  await admin.page.getByLabel("PDF de posição de estoque").setInputFiles(positionPdf);
+  await visible(confirmPosition);
+  await admin.page.getByRole("checkbox", { name: /Confirmo registrar como evidência/ }).check();
+  await confirmPosition.click();
+  await visible(admin.page.getByText("Posição já registrada.", { exact: true }));
+  pass("Historical AGNE PDF preview, opening boundary comparison and idempotency");
+
   const now = new Date();
   const period = now.toISOString().slice(0, 7);
   const keyPrefix =
@@ -623,6 +648,22 @@ try {
   await visible(admin.page.getByText("R$ 20,30", { exact: true }));
   pass(
     "issued NF-e validates emitter, protects CPF and separates tax evidence from received documents",
+  );
+
+  await admin.page.getByRole("link", { name: "Produtos", exact: true }).click();
+  await tab(admin.page, "Posição histórica").click();
+  await button(admin.page, "Consultar XMLs").click();
+  await admin.page.getByLabel("CNPJ do fornecedor", { exact: true }).fill(cnpj("112223330001"));
+  await admin.page.getByLabel("Código no XML (cProd)").fill("F-1");
+  await admin.page.getByLabel("CFOP do item no XML").fill("5102");
+  await admin.page.getByLabel("Início", { exact: true }).fill(period + "-01");
+  await admin.page.getByLabel("Fim", { exact: true }).fill(period + "-01");
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este código e unidade/ }).check();
+  await admin.page.getByRole("button", { name: "Consultar XMLs", exact: true }).first().click();
+  await visible(admin.page.getByText("R$ 10,15", { exact: true }));
+  await visible(admin.page.getByText("R$ 20,30", { exact: true }));
+  pass(
+    "Position XML evidence uses explicit supplier code, CFOP and unit without automatic mapping",
   );
 
   await settings(admin.page);

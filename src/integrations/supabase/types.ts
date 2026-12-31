@@ -88,6 +88,42 @@ type AgneImportRow = {
   imported_by: string;
   imported_at: string;
 };
+type AgnePositionImportRow = {
+  id: string;
+  company_id: string;
+  report_company: string;
+  report_cnpj: string;
+  emitted_at: string;
+  position_date: string;
+  valuation: "Última Compra" | "Custo Médio";
+  scope: "Sem Filtro de Empresa";
+  page_count: number;
+  row_count: number;
+  declared_quantity: number;
+  declared_value: number;
+  stats: Json;
+  source_sha256: string;
+  rows_digest: string;
+  imported_by: string;
+  imported_at: string;
+};
+type AgnePositionRow = {
+  company_id: string;
+  import_id: string;
+  sku: string;
+  description: string;
+  unit: string;
+  quantity: number;
+  unit_value: number;
+  reported_total: number;
+  joined_fields: boolean;
+  source_page: number;
+  large_flag: boolean;
+  negative_flag: boolean;
+  zero_cost_flag: boolean;
+  arithmetic_flag: boolean;
+  review_flag: boolean;
+};
 type AgneMovementImportRow = {
   id: string;
   company_id: string;
@@ -247,6 +283,18 @@ export type Database = {
     Tables: {
       fiscal_suppliers: FiscalCatalogTable<FiscalSupplierRow>;
       fiscal_products: FiscalCatalogTable<FiscalProductRow>;
+      fiscal_erp_position_imports: {
+        Row: AgnePositionImportRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      fiscal_erp_position_rows: {
+        Row: AgnePositionRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       fiscal_erp_movement_imports: {
         Row: AgneMovementImportRow;
         Insert: never;
@@ -562,6 +610,37 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      import_agne_position_report: {
+        Args: {
+          _company_id: string;
+          _actor_id: string;
+          _source_hash: string;
+          _report_company: string;
+          _report_cnpj: string;
+          _emitted_at: string;
+          _page_count: number;
+          _summary: Json;
+          _rows: Json;
+        };
+        Returns: Json;
+      };
+      agne_position_invoice_evidence: {
+        Args: {
+          _company_id: string;
+          _position_id: string;
+          _sku: string;
+          _issuer_cnpj: string;
+          _supplier_code: string;
+          _cfop: string;
+          _start: string;
+          _end: string;
+        };
+        Returns: Json;
+      };
+      agne_position_movement_review: {
+        Args: { _company_id: string; _position_id: string; _movement_id: string };
+        Returns: Json;
+      };
       import_agne_movement_report: {
         Args: {
           _company_id: string;
