@@ -288,6 +288,36 @@ set local role anon;
 select pg_temp.expect_state('sales anonymous denied',$q$select * from public.fiscal_erp_sales_rows$q$,'42501');
 reset role;
 
+-- AGNE 5068: local-derived aggregates, atomic and scoped.
+create temp table agne_movement_fixture(data jsonb);
+grant select on agne_movement_fixture to service_role;
+insert into agne_movement_fixture values ('[{"sku":"001","description":"Synthetic movement","first_page":1,"last_page":1,"movement_count":3,"first_date":"2026-01-02","last_date":"2026-12-29","opening_quantity":"10.00","closing_quantity":"2.00","last_balance":"2.00","balance_day_sum":"500.00","negative_days":0,"zero_days":0,"continuity_errors":0,"order_errors":0,"unknown_operations":0,"sale_quantity":"9.13","return_quantity":"1.00","reversal_quantity":"0.00","entry_quantity":"0.00"}]');
+set local role service_role;
+insert into results select 'movement first import',(public.import_agne_movement_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'2026-01-01','2026-12-30',1,2,(select data from agne_movement_fixture)))->>'outcome'='imported';
+insert into results select 'movement idempotency',(public.import_agne_movement_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'2026-01-01','2026-12-30',1,2,(select data from agne_movement_fixture)))->>'outcome'='duplicate';
+select pg_temp.expect_state('movement wrong total',$q$select public.import_agne_movement_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'2026-01-01','2026-12-30',1,3,(select data from agne_movement_fixture))$q$,'22023');
+select pg_temp.expect_state('movement extra private field',$q$select public.import_agne_movement_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'2026-01-01','2026-12-30',1,2,(select jsonb_set(data,'{0,customer}','"x"') from agne_movement_fixture))$q$,'22023');
+select pg_temp.expect_state('movement conflict',$q$select public.import_agne_movement_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('a',64),'2026-01-01','2026-12-30',1,2,(select jsonb_set(data,'{0,description}','"changed"') from agne_movement_fixture))$q$,'23505');
+select pg_temp.expect_state('movement wrong actor',$q$select public.import_agne_movement_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000003',repeat('b',64),'2026-01-01','2026-12-30',1,2,(select data from agne_movement_fixture))$q$,'42501');
+select pg_temp.expect_state('movement duplicate SKU rollback',$q$select public.import_agne_movement_report('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',repeat('b',64),'2026-01-01','2026-12-30',1,4,(select data||data from agne_movement_fixture))$q$,'23505');
+insert into results select 'movement one snapshot and rows',(select count(*) from public.fiscal_erp_movement_imports)=1 and (select count(*) from public.fiscal_erp_movement_rows)=1;
+reset role;
+insert into results select 'movement audit',(select count(*) from public.audit_logs where entity='fiscal_erp_movement_imports')=1;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into results select 'movement admin reads',(select count(*) from public.fiscal_erp_movement_rows)=1;
+insert into results select 'movement sales period comparison',(s->>'matched')::int=1 and (s->>'quantity_match')::int=1 and (s->>'eligible')::int=1
+ from (select public.agne_movement_sales_review('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_movement_imports),(select id from public.fiscal_erp_sales_imports)) s) q;
+select pg_temp.expect_state('movement browser cannot import',$q$select public.import_agne_movement_report(null,null,null,null,null,null,null,null)$q$,'42501');
+select pg_temp.expect_state('movement browser cannot overwrite',$q$update public.fiscal_erp_movement_rows set closing_quantity=0$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+insert into results select 'movement tenant isolation',(select count(*) from public.fiscal_erp_movement_rows)=0 and (select count(*) from public.fiscal_erp_movement_imports)=0;
+select pg_temp.expect_state('movement foreign review denied',$q$select public.agne_movement_sales_review('32000000-0000-4000-8000-000000000001',null,null)$q$,'42501');
+reset role;
+set local role anon;
+select pg_temp.expect_state('movement anonymous denied',$q$select * from public.fiscal_erp_movement_rows$q$,'42501');
+reset role;
+
 do $$
 declare r record;
 begin

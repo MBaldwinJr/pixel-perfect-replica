@@ -14,6 +14,7 @@ import {
   syntheticAgnePdf,
   syntheticAgneSupplierPdf,
   syntheticAgneStockPdf,
+  syntheticAgneMovementPdf,
 } from "./agne-fixture.mjs";
 
 assert.equal(process.env.CI, "true");
@@ -460,6 +461,31 @@ try {
   pass(
     "AGNE sales compressed XLSX upload, period totals, ABC, inventory and catalog links, duplicate protection",
   );
+
+  await tab(admin.page, "Movimentação AGNE").click();
+  const movementPdf = {
+    name: "synthetic-movement.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgneMovementPdf(),
+  };
+  await admin.page.getByLabel("PDF Relação Movimento por Produto").setInputFiles(movementPdf);
+  const confirmMovement = button(admin.page, "Confirmar importação da movimentação");
+  await visible(confirmMovement);
+  assert.ok(await confirmMovement.isDisabled());
+  await admin.page
+    .getByRole("checkbox", { name: /Confirmo que este relatório é da empresa/ })
+    .check();
+  await confirmMovement.click();
+  await visible(admin.page.getByText("1 produtos registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto movimento sintético", { exact: true }));
+  await admin.page.getByLabel("PDF Relação Movimento por Produto").setInputFiles(movementPdf);
+  await visible(confirmMovement);
+  await admin.page
+    .getByRole("checkbox", { name: /Confirmo que este relatório é da empresa/ })
+    .check();
+  await confirmMovement.click();
+  await visible(admin.page.getByText("Relatório já registrado.", { exact: true }));
+  pass("AGNE movement actual browser PDF summary, explicit confirmation and idempotency");
 
   const now = new Date();
   const period = now.toISOString().slice(0, 7);

@@ -88,6 +88,44 @@ type AgneImportRow = {
   imported_by: string;
   imported_at: string;
 };
+type AgneMovementImportRow = {
+  id: string;
+  company_id: string;
+  period_start: string;
+  period_end: string;
+  page_count: number;
+  row_count: number;
+  declared_total: number;
+  stats: Json;
+  source_sha256: string;
+  rows_digest: string;
+  imported_by: string;
+  imported_at: string;
+};
+type AgneMovementRow = {
+  company_id: string;
+  import_id: string;
+  sku: string;
+  description: string;
+  first_page: number;
+  last_page: number;
+  movement_count: number;
+  first_date: string;
+  last_date: string;
+  opening_quantity: number | null;
+  closing_quantity: number;
+  last_balance: number;
+  balance_day_sum: number | null;
+  negative_days: number | null;
+  zero_days: number | null;
+  continuity_errors: number;
+  order_errors: number;
+  unknown_operations: number;
+  sale_quantity: number;
+  return_quantity: number;
+  reversal_quantity: number;
+  entry_quantity: number;
+};
 type AgneSalesImportRow = {
   id: string;
   company_id: string;
@@ -209,6 +247,18 @@ export type Database = {
     Tables: {
       fiscal_suppliers: FiscalCatalogTable<FiscalSupplierRow>;
       fiscal_products: FiscalCatalogTable<FiscalProductRow>;
+      fiscal_erp_movement_imports: {
+        Row: AgneMovementImportRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      fiscal_erp_movement_rows: {
+        Row: AgneMovementRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       fiscal_erp_sales_imports: {
         Row: AgneSalesImportRow;
         Insert: never;
@@ -512,6 +562,23 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      import_agne_movement_report: {
+        Args: {
+          _company_id: string;
+          _actor_id: string;
+          _source_hash: string;
+          _period_start: string;
+          _period_end: string;
+          _page_count: number;
+          _declared_total: number;
+          _rows: Json;
+        };
+        Returns: Json;
+      };
+      agne_movement_sales_review: {
+        Args: { _company_id: string; _movement_id: string; _sales_id: string };
+        Returns: Json;
+      };
       import_agne_sales_report: {
         Args: {
           _company_id: string;
