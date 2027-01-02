@@ -12,6 +12,8 @@ import { AgneMovementPanel } from "@/features/fiscal/agne-movement-panel";
 import { AgneSalesPanel } from "@/features/fiscal/agne-sales-panel";
 import { AgneStockPanel } from "@/features/fiscal/agne-stock-panel";
 import { AgneCatalogPanel } from "@/features/fiscal/agne-catalog-panel";
+import { PurchaseSimulatorPanel } from "@/features/fiscal/purchase-simulator-panel";
+import { RtcSupplierPanel } from "@/features/fiscal/rtc-supplier-panel";
 import { TaxEvidencePanel } from "@/features/fiscal/tax-evidence-panel";
 
 export const Route = createFileRoute("/_authenticated/modulos/$slug")({
@@ -132,11 +134,23 @@ function PlannedModulePage() {
           ) : (
             <ProductsPanel key={company.id} companyId={company.id} canEdit={canEdit} />
           ))}
+        {module.slug === "simulador-compras" && <PurchaseSimulatorPanel key={company.id} />}
         {module.slug === "documentos-fiscais" && (
           <DocumentsPanel key={company.id} companyId={company.id} canImport={canImport} />
         )}
         {module.slug === "inteligencia-tributaria" && (
-          <TaxEvidencePanel key={company.id} companyId={company.id} />
+          <Tabs key={company.id + "-rtc"} defaultValue="monthly">
+            <TabsList className="h-auto flex-wrap justify-start">
+              <TabsTrigger value="monthly">Conferência mensal</TabsTrigger>
+              <TabsTrigger value="suppliers">Fornecedores e IBS/CBS</TabsTrigger>
+            </TabsList>
+            <TabsContent value="monthly">
+              <TaxEvidencePanel companyId={company.id} />
+            </TabsContent>
+            <TabsContent value="suppliers">
+              <RtcSupplierPanel companyId={company.id} />
+            </TabsContent>
+          </Tabs>
         )}
       </div>
     );

@@ -106,6 +106,13 @@ export async function fetchPositionMovement(
     .parse(data);
 }
 
+const rtcEvidenceSchema = z.object({
+  items: z.number(),
+  ibs: z.string().nullable(),
+  cbs: z.string().nullable(),
+  ibs_items: z.number(),
+  cbs_items: z.number(),
+});
 export type InvoiceEvidenceInput = {
   issuer: string;
   code: string;
@@ -142,6 +149,8 @@ export async function fetchPositionInvoiceEvidence(
       unit_price_max: z.string().nullable(),
       first_date: z.string().nullable(),
       last_date: z.string().nullable(),
+      rtc_test: rtcEvidenceSchema,
+      rtc_2027: rtcEvidenceSchema,
     })
     .parse(data);
 }

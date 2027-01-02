@@ -96,6 +96,30 @@ describe("NF-e documentary parser", () => {
       tax_class: "000001",
     });
   });
+  it("reads regular IBS/CBS item values, preserves zero and absence and rejects malformed amounts", () => {
+    const absent = parseIncomingNfe(xml).items[0];
+    expect(absent).toMatchObject({ rtc_base: null, rtc_ibs: null, rtc_cbs: null });
+    const itemXml = xml.replace(
+      "</IBSCBS>",
+      "<gIBSCBS><vBC>20.30</vBC><vIBS>0.00</vIBS><gCBS><vCBS>0.20</vCBS></gCBS></gIBSCBS></IBSCBS>",
+    );
+    expect(parseIncomingNfe(itemXml).items[0]).toMatchObject({
+      rtc_base: "20.30",
+      rtc_ibs: "0.00",
+      rtc_cbs: "0.20",
+    });
+    expect(() =>
+      parseIncomingNfe(itemXml.replace("<vIBS>0.00</vIBS>", "<vIBS>-1</vIBS>")),
+    ).toThrow();
+    expect(() =>
+      parseIncomingNfe(itemXml.replace("<vIBS>0.00</vIBS>", "<vIBS>0.00</vIBS><vIBS>1.00</vIBS>")),
+    ).toThrow();
+    const special = xml.replace(
+      "</IBSCBS>",
+      "<gTransfCred><vIBS>1.00</vIBS><vCBS>2.00</vCBS></gTransfCred></IBSCBS>",
+    );
+    expect(parseIncomingNfe(special).items[0]).toMatchObject({ rtc_ibs: null, rtc_cbs: null });
+  });
   it("supports namespace prefixes, preserving semantic fields", () => {
     const prefixed = xml
       .replace(

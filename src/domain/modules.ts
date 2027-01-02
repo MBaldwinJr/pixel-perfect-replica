@@ -60,8 +60,8 @@ export const APP_MODULES: readonly AppModule[] = [
   {
     slug: "simulador-compras",
     title: "Simulador de Compras",
-    description: "Cenários de custo e crédito em compras.",
-    status: "em_desenvolvimento",
+    description: "Compare cotações e custo líquido estimado com IBS, CBS e outros créditos.",
+    status: "ativo",
     roles: ["compras", "fiscal"],
   },
   {

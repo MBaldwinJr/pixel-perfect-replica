@@ -190,6 +190,29 @@ export function PositionInvoiceEvidencePanel({
                 </div>
               ))}
             </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {(
+                [
+                  ["2026 a 28/02/2027 — destaques de teste", result.data.rtc_test],
+                  ["01/03 a 31/12/2027 — destaques documentais", result.data.rtc_2027],
+                ] as const
+              ).map(([label, rtc]) => (
+                <div key={label} className="rounded border p-2">
+                  <p className="font-medium">{label}</p>
+                  <p>
+                    IBS: {rtc.ibs === null ? "—" : money(rtc.ibs)} · {rtc.ibs_items}/{rtc.items}{" "}
+                    itens
+                  </p>
+                  <p>
+                    CBS: {rtc.cbs === null ? "—" : money(rtc.cbs)} · {rtc.cbs_items}/{rtc.items}{" "}
+                    itens
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Valores do grupo regular informado; não são créditos apurados.
+                  </p>
+                </div>
+              ))}
+            </div>
             <p className="text-muted-foreground">
               Base parcial dos XMLs importados. Preço bruto ponderado = valor de produtos /
               quantidade; não inclui cálculo de frete, tributos recuperáveis, descontos, devoluções,

@@ -127,6 +127,8 @@ function parseItem(det: XmlNode) {
   const pis = taxVariant(tax, "PIS");
   const cofins = taxVariant(tax, "COFINS");
   const rtc = one(tax, "IBSCBS", false);
+  // Only the regular RTC group. Special groups are not inferred or summed.
+  const rtcRegular = one(rtc, "gIBSCBS", false);
   return {
     line,
     supplier_code: bounded(val(prod, "cProd"), 1, 60, "cProd"),
@@ -151,6 +153,9 @@ function parseItem(det: XmlNode) {
     cofins_code: optMatch(val(cofins, "CST", false), /^\d{2}$/, "CST COFINS"),
     ibs_cbs_code: optMatch(val(rtc, "CST", false), /^\d{3}$/, "CST IBS/CBS"),
     tax_class: optMatch(val(rtc, "cClassTrib", false), /^\d{6}$/, "cClassTrib"),
+    rtc_base: amount(rtcRegular, "vBC"),
+    rtc_ibs: amount(rtcRegular, "vIBS"),
+    rtc_cbs: amount(one(rtcRegular, "gCBS", false), "vCBS"),
   };
 }
 

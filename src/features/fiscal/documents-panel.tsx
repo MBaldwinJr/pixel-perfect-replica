@@ -278,6 +278,15 @@ function DocumentDetail({
                       <TableCell>
                         {item.ibs_cbs_code ?? "—"}
                         <div className="text-xs">{item.tax_class ?? "—"}</div>
+                        <div className="text-xs text-muted-foreground whitespace-nowrap">
+                          BC: {formatBRL(item.rtc_base)}
+                        </div>
+                        <div className="text-xs whitespace-nowrap">
+                          IBS: {formatBRL(item.rtc_ibs)}
+                        </div>
+                        <div className="text-xs whitespace-nowrap">
+                          CBS: {formatBRL(item.rtc_cbs)}
+                        </div>
                       </TableCell>
                       <TableCell>
                         {item.quantity} {item.unit}

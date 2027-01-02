@@ -76,6 +76,9 @@ type FiscalItemRow = {
   cofins_code: string | null;
   ibs_cbs_code: string | null;
   tax_class: string | null;
+  rtc_base: number | null;
+  rtc_ibs: number | null;
+  rtc_cbs: number | null;
 };
 type AgneImportRow = {
   id: string;
@@ -622,6 +625,10 @@ export type Database = {
           _summary: Json;
           _rows: Json;
         };
+        Returns: Json;
+      };
+      fiscal_supplier_rtc_summary: {
+        Args: { _company_id: string; _period: string; _issuer_cnpj: string | null; _page: number };
         Returns: Json;
       };
       agne_position_invoice_evidence: {

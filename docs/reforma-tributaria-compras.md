@@ -1,0 +1,23 @@
+# P1 — Reforma tributária: decisão de compras por custo líquido
+
+**Revisão normativa: 02/01/2027.** O objetivo é auxiliar a Peixoto na escolha de fornecedores, não maximizar o montante nominal de crédito a qualquer preço. A empresa usa Lucro Real, mas o enquadramento da operação/adquirente no regime regular de IBS/CBS precisa de confirmação fiscal.
+
+## Vigência e premissas versionadas
+
+- [Comunicado conjunto RFB/CGIBS de dezembro de 2026](https://www.gov.br/receitafederal/pt-br/assuntos/noticias/2026/dezembro/comunicado-conjunto-receita-federal-do-brasil-2013-rfb-e-comite-gestor-do-ibs-2013-cgibs/): o acordo judicial homologado, ainda sujeito ao referendo do Plenário, mantém o destaque de teste até 28/02/2027 e prevê a incidência/cobrança a partir de 01/03/2027. A data de março é a referência desta versão; revisar antes de decisões reais.
+- [LC 214/2025 compilada, arts. 41, 47–49](https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214compilado.htm): documento idôneo, extinção dos débitos (ou dispensa/exceção nos termos legais), não cumulatividade segregada, exclusões e regras especiais; não equiparar IBS e CBS nem compensá-los entre si.
+- [Resolução CGSN 200/2026, informação da RFB](https://www.gov.br/receitafederal/pt-br/assuntos/noticias/2026/dezembro/simples-nacional-mudancas-na-tributacao-decorrentes-da-reforma-tributaria-ficam-para-marco-de-2027/): as alterações de cobrança e de créditos do Simples foram adiadas para março. O adquirente regular poderá ter crédito limitado ao valor devido no DAS quando o fornecedor estiver nessa sistemática, ou conforme regime regular se optar por este. CRT da NF-e não comprova a opção de IBS/CBS.
+- Portal NF-e, NT 2025.002-RTC: grupo `det/imposto/IBSCBS/gIBSCBS`, `vBC`, `vIBS` e `gCBS/vCBS`. Evidências do grupo regular apenas; não interpretar grupos especiais (monofasia, transferência, presumidos, estorno etc.) como crédito normal.
+
+## Entregas
+
+1. Simulador de Compras para comparar de 2 a 6 cotações do **mesmo lote**: total a pagar já líquido de descontos e com tributos incluídos, custos extras e frete pagos fora do total; IBS, CBS e outros créditos recuperáveis estimados, todos informados explicitamente, sem alíquota fixa. Exibe menor desembolso e menor custo líquido condicional, empates e ausência de comparabilidade. O cálculo usa centavos inteiros. A confirmação manual não constitui validação fiscal nem apropriação contábil. Nenhum resultado é armazenado.
+2. Antes de 01/03/2027 o simulador **não abate IBS/CBS**; outros créditos apenas por premissa manual. Pós-transição, o usuário deve confirmar a premissa de adquirente no regime regular e o regime do fornecedor e fornecer valores estimados distintos, mesmo quando zero; sem dados ou premissas completos, a classificação líquida é bloqueada. Fora de 2027 não há cenário líquido.
+3. Inteligência Tributária → Fornecedores e IBS/CBS: agrupamento mensal por CNPJ + CRT documental, NF-e recebidas tpNF=1, com soma de vNF, vNFTot, IBS e CBS e contagem de cobertura, sem somar vNF a vNFTot. Valores ausentes são NULL. Ordenação por vNF não é ranking de compras/fornecedores. O mix dos produtos não é comparável.
+4. Detalhamento de valores IBS/CBS do grupo regular por item em novos XMLs; importação atômica continua protegida e idempotente. Dados antigos desses campos permanecem NULL; não alteramos evidência histórica nem aplicamos backfill. Consulta do SKU em Posição Histórica mostra as somas de itens por fase, sem presumir crédito nem converter unidade.
+
+## Limites e próximo passo
+
+- Ainda não há verificação de situação fiscal em SEFAZ/RFB, eventos/cancelamentos, extinção de débito, regras de apropriação ou aprovações. Não se presume crédito pelo regime ou por destaque em XML. Operações especiais e benefícios exigem análise fiscal. Não há cálculo automático de alíquotas/NCM/CFOP, apuração fiscal, custo contabilizado, escrituração, decisão de compra automática ou intercâmbio de créditos. A comparação de lotes depende da declaração do usuário; não considera prazo financeiro de recuperação ou diferenças de qualidade.
+- Importar o conjunto de XMLs de entrada e saída dos períodos e confirmar o mapa CNPJ+cProd↔SKU AGNE+unidades/embalagens. Obter cotações atuais dos fornecedores com preço total, condições, regime IBS/CBS e valores específicos. Desenvolver conciliação de eventos e provas de crédito por competência. Só então avançar a propostas reais de fornecedores, custo médio/CMV e margem. A avaliação do crédito cabe ao responsável fiscal.
+- Dados reais não ficam em GitHub; apenas código e testes inventados. Migration 0017 exige homologação, backup e autorização antes da produção.

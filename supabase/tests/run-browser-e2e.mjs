@@ -539,8 +539,8 @@ try {
     "</CNPJ><xNome>Fornecedor fiscal sintético</xNome><CRT>1</CRT></emit><dest><CNPJ>" +
     cnpj("987654320001") +
     "</CNPJ></dest>" +
-    '<det nItem="1"><prod><cProd>F-1</cProd><xProd>Item XML sintético</xProd><NCM>25232910</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>10.1500000000</vUnCom><vProd>20.30</vProd></prod><imposto><ICMS><ICMSSN101><orig>0</orig><CSOSN>101</CSOSN><pCredSN>2.5000</pCredSN><vCredICMSSN>1.25</vCredICMSSN></ICMSSN101></ICMS></imposto></det>' +
-    "<total><ICMSTot><vProd>20.30</vProd><vNF>20.30</vNF><vICMS>0.10</vICMS><vPIS>0.00</vPIS></ICMSTot></total></infNFe></NFe><protNFe><infProt><tpAmb>1</tpAmb><chNFe>" +
+    '<det nItem="1"><prod><cProd>F-1</cProd><xProd>Item XML sintético</xProd><NCM>25232910</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>10.1500000000</vUnCom><vProd>20.30</vProd></prod><imposto><ICMS><ICMSSN101><orig>0</orig><CSOSN>101</CSOSN><pCredSN>2.5000</pCredSN><vCredICMSSN>1.25</vCredICMSSN></ICMSSN101></ICMS><IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib><gIBSCBS><vBC>20.30</vBC><vIBS>0.02</vIBS><gCBS><vCBS>0.18</vCBS></gCBS></gIBSCBS></IBSCBS></imposto></det>' +
+    "<total><ICMSTot><vProd>20.30</vProd><vNF>20.30</vNF><vICMS>0.10</vICMS><vPIS>0.00</vPIS></ICMSTot><IBSCBSTot><gIBS><vIBS>0.02</vIBS></gIBS><gCBS><vCBS>0.18</vCBS></gCBS></IBSCBSTot></total></infNFe></NFe><protNFe><infProt><tpAmb>1</tpAmb><chNFe>" +
     accessKey +
     "</chNFe><nProt>123456789012345</nProt><cStat>100</cStat></infProt></protNFe></nfeProc>";
   await admin.page.getByRole("link", { name: "Documentos Fiscais", exact: true }).click();
@@ -665,6 +665,73 @@ try {
   pass(
     "Position XML evidence uses explicit supplier code, CFOP and unit without automatic mapping",
   );
+
+  await admin.page.getByRole("link", { name: "Inteligência Tributária", exact: true }).click();
+  await tab(admin.page, "Fornecedores e IBS/CBS").click();
+  await admin.page.getByLabel("Competência do fornecedor").fill(period);
+  await visible(admin.page.getByText("Fornecedor fiscal sintético", { exact: true }));
+  await visible(admin.page.getByText("R$ 0,02", { exact: true }));
+  await visible(admin.page.getByText("R$ 0,18", { exact: true }));
+  await admin.page.getByLabel("CNPJ para filtrar").fill(cnpj("876543210001"));
+  await button(admin.page, "Filtrar fornecedores").click();
+  await visible(admin.page.getByText(/Nenhum fornecedor com NF-e elegível/));
+  pass("RTC supplier documentary coverage and exact CNPJ filter");
+
+  await admin.page.getByRole("link", { name: "Simulador de Compras", exact: true }).click();
+  await admin.page.getByLabel("Data prevista da operação").fill("2027-03-01");
+  await admin.page.getByLabel("Produto / SKU AGNE").fill("SYN");
+  await admin.page.getByLabel("Lote e unidade (iguais)").fill("100 UN");
+  await admin.page
+    .getByLabel("Fornecedor 1 (nome / CNPJ)", { exact: true })
+    .fill("Cotação regular");
+  await admin.page
+    .getByLabel("Fornecedor 2 (nome / CNPJ)", { exact: true })
+    .fill("Cotação Simples");
+  for (const [idx, regime, total, ibs, cbs] of [
+    [0, "regular", "1100", "10", "100"],
+    [1, "simples_das", "1030", "2", "18"],
+  ]) {
+    await admin.page
+      .getByLabel("Regime IBS/CBS informado pelo fornecedor")
+      .nth(idx)
+      .selectOption(regime);
+    await admin.page
+      .getByLabel("Total a pagar ao fornecedor (R$)", { exact: true })
+      .nth(idx)
+      .fill(total);
+    await admin.page
+      .getByLabel("IBS estimado para crédito (R$)", { exact: true })
+      .nth(idx)
+      .fill(ibs);
+    await admin.page
+      .getByLabel("CBS estimada para crédito (R$)", { exact: true })
+      .nth(idx)
+      .fill(cbs);
+    await admin.page
+      .getByLabel("Outros créditos estimados (R$)", { exact: true })
+      .nth(idx)
+      .fill("0");
+    await admin.page
+      .getByRole("checkbox", { name: /Confirmo que os valores são estimativas/ })
+      .nth(idx)
+      .check();
+  }
+  await admin.page.getByRole("checkbox", { name: /Considerar cenário com adquirente/ }).check();
+  await admin.page.getByRole("checkbox", { name: /Confirmo que todas as cotações/ }).check();
+  await visible(admin.page.getByText("Menor desembolso: Cotação Simples", { exact: true }));
+  await visible(
+    admin.page.getByText("Menor custo líquido no cenário: Cotação regular", { exact: true }),
+  );
+  await admin.page.getByLabel("Data prevista da operação").fill("2027-02-28");
+  for (let i = 0; i < 2; i++)
+    await admin.page
+      .getByRole("checkbox", { name: /Confirmo que os valores são estimativas/ })
+      .nth(i)
+      .check();
+  await visible(
+    admin.page.getByText("Menor custo líquido no cenário: Cotação Simples", { exact: true }),
+  );
+  pass("RTC purchase simulations exact cash versus conditional net and transition block");
 
   await settings(admin.page);
   await visible(heading(admin.page, "Cadastro da empresa"));

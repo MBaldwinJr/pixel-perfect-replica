@@ -338,25 +338,32 @@ select pg_temp.expect_state('position conflicting digest',$q$select public.impor
 insert into results select 'position original totals and review flags preserved',(select count(*) from public.fiscal_erp_position_imports)=1 and (select count(*) from public.fiscal_erp_position_rows)=4 and exists(select 1 from public.fiscal_erp_position_imports where declared_value=50017.99 and (stats->>'row_value')::numeric=50018 and (stats->>'large')::int=1 and (stats->>'review')::int=3 and (stats->>'without_large')::numeric=18);
 -- A separate synthetic received invoice includes tpNF, while previous legacy
 -- imports without operation_type are intentionally not eligible.
-insert into results select 'position evidence XML fixture',(public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<position-xml/>',data || '{"access_key":"43261211222333000181550010000000031123456780","number":"3","direction":"received","recipient_kind":"CNPJ","operation_type":"1"}'::jsonb))->>'outcome'='imported' from payload;
+insert into results select 'position evidence XML fixture',(public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<position-xml/>',jsonb_set(jsonb_set(jsonb_set(data || '{"access_key":"43261211222333000181550010000000031123456780","number":"3","direction":"received","recipient_kind":"CNPJ","operation_type":"1","ibs":"0.02","cbs":"0.18"}'::jsonb,'{items,0,rtc_base}','"20.30"'),'{items,0,rtc_ibs}','"0.02"'),'{items,0,rtc_cbs}','"0.18"')))->>'outcome'='imported' from payload;
 reset role;
 insert into results select 'one position audit',(select count(*) from public.audit_logs where entity='fiscal_erp_position_imports')=1;
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 insert into results select 'position boundary opening match',(s->>'boundary')='opening' and (s->>'match')::int=1 and (s->>'position_only')::int=3 and (s->>'eligible')::int=1 and (s->>'reference_value')::numeric=20
  from (select public.agne_position_movement_review('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),(select id from public.fiscal_erp_movement_imports)) s) q;
-insert into results select 'position invoice evidence excludes legacy and issued',(s->>'lines')::int=1 and (s->>'gross_value')::numeric=20.30 and (s->>'gross_weighted_price')::numeric=10.15
+insert into results select 'position invoice evidence excludes legacy and issued',(s->>'lines')::int=1 and (s->>'gross_value')::numeric=20.30 and (s->>'gross_weighted_price')::numeric=10.15 and (s->'rtc_test'->>'ibs')::numeric=0.02 and (s->'rtc_test'->>'cbs')::numeric=0.18 and (s->'rtc_test'->>'items')::int=1 and s->'rtc_2027'->>'ibs' is null
  from (select public.agne_position_invoice_evidence('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001','11222333000181','SKU-F','5102','2026-01-01','2026-12-31') s) q;
 insert into results select 'position invoice evidence wrong external SKU empty',(s->>'lines')::int=0 and s->>'gross_weighted_price' is null
  from (select public.agne_position_invoice_evidence('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001','11222333000181','OTHER','5102','2026-01-01','2026-12-31') s) q;
+insert into results select 'RTC summary excludes issued and legacy; separate declared totals',(s->>'count')::int=1 and (s->'rows'->0->>'documents')::int=1 and (s->'rows'->0->>'ibs')::numeric=0.02 and (s->'rows'->0->>'cbs')::numeric=0.18 and s->'rows'->0->>'issuer_crt'='1' and (s->'rows'->0->>'ibs_documents')::int=1
+ from (select public.fiscal_supplier_rtc_summary('32000000-0000-4000-8000-000000000001','2026-12-01',null,0) s) q;
+insert into results select 'RTC summary exact supplier filter returns empty',(s->>'count')::int=0 and s->'rows'='[]'::jsonb
+ from (select public.fiscal_supplier_rtc_summary('32000000-0000-4000-8000-000000000001','2026-12-01','12345678000195',0) s) q;
+select pg_temp.expect_state('RTC summary invalid first day',$q$select public.fiscal_supplier_rtc_summary('32000000-0000-4000-8000-000000000001','2026-12-02',null,0)$q$,'22023');
 select pg_temp.expect_state('position browser cannot import',$q$select public.import_agne_position_report(null,null,null,null,null,null,null,null,null)$q$,'42501');
 select pg_temp.expect_state('position browser cannot overwrite',$q$update public.fiscal_erp_position_rows set quantity=0$q$,'42501');
 select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
 insert into results select 'position tenant isolation',(select count(*) from public.fiscal_erp_position_rows)=0 and (select count(*) from public.fiscal_erp_position_imports)=0;
+select pg_temp.expect_state('RTC foreign supplier summary denied',$q$select public.fiscal_supplier_rtc_summary('32000000-0000-4000-8000-000000000001','2026-12-01',null,0)$q$,'42501');
 select pg_temp.expect_state('position foreign comparison denied',$q$select public.agne_position_movement_review('32000000-0000-4000-8000-000000000001',null,null)$q$,'42501');
 select pg_temp.expect_state('position foreign XML evidence denied',$q$select public.agne_position_invoice_evidence('32000000-0000-4000-8000-000000000001',null,'001','11222333000181','SKU-F','5102','2026-01-01','2026-12-31')$q$,'42501');
 reset role;
 set local role anon;
+select pg_temp.expect_state('RTC anonymous summary denied',$q$select public.fiscal_supplier_rtc_summary(null,null,null,null)$q$,'42501');
 select pg_temp.expect_state('position anonymous denied',$q$select * from public.fiscal_erp_position_rows$q$,'42501');
 reset role;
 
