@@ -2,6 +2,8 @@
 
 Fundação do sistema de inteligência fiscal da Peixoto: autenticação, empresas, usuários, permissões, integrações e trilha de auditoria. Consulte [a documentação da fundação](docs/fase-1-fundacao.md) para conhecer o escopo implementado.
 
+A branch P1 adiciona a [base documental fiscal](docs/fase-2-base-fiscal.md): cadastros, importação de NF-e recebidas e [emitidas](docs/nfe-emitidas.md) e [conferência de tributos declarados](docs/nfe-evidencia-simples.md). Não equivale a apuração fiscal oficial.
+
 ## Desenvolvimento
 
 Use Node.js 22.22.2 ou 24.15+ e npm 11.21.3.

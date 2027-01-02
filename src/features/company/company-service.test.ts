@@ -13,18 +13,18 @@ describe("company selection and verified writes", () => {
     const b = { id: "b", legal_name: "Empresa B" };
     const eq = vi.fn().mockResolvedValue({
       data: [
-        { role: "admin", company_id: "b", companies: b },
-        { role: "compras", company_id: "a", companies: a },
-        { role: "compras", company_id: "a", companies: a },
-        { role: "fiscal", company_id: "a", companies: a },
+        { role: "admin", company_id: "b", branch_id: null, companies: b },
+        { role: "compras", company_id: "a", branch_id: null, companies: a },
+        { role: "compras", company_id: "a", branch_id: null, companies: a },
+        { role: "fiscal", company_id: "a", branch_id: "branch", companies: a },
         { role: "admin", company_id: "inactive", companies: null },
       ],
       error: null,
     });
     from.mockReturnValue({ select: () => ({ eq: () => ({ eq }) }) });
     expect(await fetchMyMemberships("user")).toEqual([
-      { company: a, roles: ["compras", "fiscal"] },
-      { company: b, roles: ["admin"] },
+      { company: a, roles: ["compras", "fiscal"], companyWideRoles: ["compras"] },
+      { company: b, roles: ["admin"], companyWideRoles: ["admin"] },
     ]);
     expect(eq).toHaveBeenCalledWith("active", true);
   });

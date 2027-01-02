@@ -16,27 +16,37 @@ export type AuditLog = Pick<
 export interface Membership {
   readonly company: Company;
   readonly roles: readonly AppRole[];
+  readonly companyWideRoles: readonly AppRole[];
 }
 
 export async function fetchMyMemberships(userId: string): Promise<Membership[]> {
   const { data, error } = await supabase
     .from("user_roles")
-    .select("role, company_id, companies(*)")
+    .select("role, company_id, branch_id, companies(*)")
     .eq("user_id", userId)
     .eq("active", true);
   if (error) throw new Error(error.message);
-  const grouped = new Map<string, { company: Company; roles: Set<AppRole> }>();
+  const grouped = new Map<
+    string,
+    { company: Company; roles: Set<AppRole>; companyWideRoles: Set<AppRole> }
+  >();
   for (const row of data ?? []) {
     if (!row.companies) continue;
     const entry = grouped.get(row.company_id) ?? {
       company: row.companies,
       roles: new Set<AppRole>(),
+      companyWideRoles: new Set<AppRole>(),
     };
     entry.roles.add(row.role);
+    if (row.branch_id === null) entry.companyWideRoles.add(row.role);
     grouped.set(row.company_id, entry);
   }
   return [...grouped.values()]
-    .map(({ company, roles }) => ({ company, roles: [...roles] }))
+    .map(({ company, roles, companyWideRoles }) => ({
+      company,
+      roles: [...roles],
+      companyWideRoles: [...companyWideRoles],
+    }))
     .sort(
       (a, b) =>
         a.company.legal_name.localeCompare(b.company.legal_name) ||

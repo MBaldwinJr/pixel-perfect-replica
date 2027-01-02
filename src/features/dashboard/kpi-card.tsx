@@ -16,7 +16,7 @@ export const KpiCard = memo(function KpiCard({ label, value, icon: Icon, hint }:
         <p className="text-sm text-muted-foreground">{label}</p>
         <Icon className="size-4 text-muted-foreground" aria-hidden />
       </div>
-      <p className="mt-3 font-display text-3xl font-semibold tabular-nums">{value ?? 0}</p>
+      <p className="mt-3 font-display text-3xl font-semibold tabular-nums">{value ?? "—"}</p>
       <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
     </article>
   );

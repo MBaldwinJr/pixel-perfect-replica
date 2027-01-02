@@ -1,3 +1,4 @@
+import { syntheticAgneSalesXlsx } from "./agne-sales-fixture.mjs";
 // Real browser + real Auth, REST and SMTP, strictly within an ephemeral CI runner.
 // This is deliberately a Node script, not a Vitest/JSDOM test.
 import assert from "node:assert/strict";
@@ -9,6 +10,13 @@ import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import postgres from "postgres";
+import {
+  syntheticAgnePdf,
+  syntheticAgneSupplierPdf,
+  syntheticAgneStockPdf,
+  syntheticAgneMovementPdf,
+  syntheticAgnePositionPdf,
+} from "./agne-fixture.mjs";
 
 assert.equal(process.env.CI, "true");
 assert.equal(process.env.PGHOST, "127.0.0.1");
@@ -322,6 +330,432 @@ try {
   await admin.page.screenshot({ path: join(resultsDir, "desktop-dashboard.png") });
   pass("login, deliberate tenant selection and desktop dashboard layout");
 
+  // Real authenticated P1 workflow, synthetic XML only.
+  await admin.page.getByRole("link", { name: "Fornecedores", exact: true }).click();
+  await button(admin.page, "Novo fornecedor").click();
+  let fiscalDialog = admin.page.getByRole("dialog");
+  await fiscalDialog.getByLabel("CNPJ", { exact: true }).fill(cnpj("112223330001"));
+  await fiscalDialog
+    .getByLabel("Razão social", { exact: true })
+    .fill("Fornecedor fiscal sintético");
+  await button(fiscalDialog, "Salvar fornecedor").click();
+  await hidden(fiscalDialog);
+  await visible(admin.page.getByText("Fornecedor fiscal sintético", { exact: true }));
+  await tab(admin.page, "Fornecedores AGNE").click();
+  const supplierPdf = {
+    name: "synthetic-suppliers.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgneSupplierPdf(),
+  };
+  await admin.page.getByLabel("PDF de fornecedores").setInputFiles(supplierPdf);
+  await visible(admin.page.getByText("Empresa no relatório: Empresa sintética", { exact: true }));
+  const confirmSuppliers = button(admin.page, "Confirmar importação de fornecedores");
+  assert.ok(await confirmSuppliers.isDisabled());
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmSuppliers.click();
+  await visible(admin.page.getByText("3 fornecedores registrados.", { exact: true }));
+  await visible(admin.page.getByText("Fornecedor AGNE sintético", { exact: true }));
+  await visible(admin.page.getByText("CPF protegido", { exact: true }));
+  assert.equal(await admin.page.getByText("123.456.789-00", { exact: false }).count(), 0);
+  await admin.page.getByLabel("PDF de fornecedores").setInputFiles(supplierPdf);
+  await visible(admin.page.getByText("Empresa no relatório: Empresa sintética", { exact: true }));
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmSuppliers.click();
+  await visible(
+    admin.page.getByText("Relatório de fornecedores já registrado (idêntico).", { exact: true }),
+  );
+  pass(
+    "supplier AGNE actual PDF preview, CPF redaction, duplicate CNPJ preservation and idempotent retry",
+  );
+
+  await admin.page.getByRole("link", { name: "Produtos", exact: true }).click();
+  await button(admin.page, "Novo produto").click();
+  fiscalDialog = admin.page.getByRole("dialog");
+  await fiscalDialog.getByLabel("Código interno (SKU)", { exact: true }).fill("P1-SKU");
+  await fiscalDialog.getByLabel("Descrição", { exact: true }).fill("Produto fiscal sintético");
+  await fiscalDialog.getByLabel("NCM (8 dígitos)", { exact: true }).fill("25232910");
+  await button(fiscalDialog, "Salvar produto").click();
+  await hidden(fiscalDialog);
+  await visible(admin.page.getByText("Produto fiscal sintético", { exact: true }));
+  pass("P1 supplier and product catalogs persist through real UI and RLS");
+
+  // Real PDF.js worker, preview, explicit tenant confirmation, and atomic RPC.
+  await tab(admin.page, "Catálogo AGNE").click();
+  const syntheticReport = {
+    name: "synthetic-agne.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgnePdf(),
+  };
+  await admin.page.getByLabel("Arquivo PDF").setInputFiles(syntheticReport);
+  await visible(admin.page.getByText("Empresa no relatório: Empresa sintética", { exact: true }));
+  const confirmAgne = button(admin.page, "Confirmar importação AGNE");
+  assert.ok(await confirmAgne.isDisabled());
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmAgne.click();
+  await visible(admin.page.getByText("1 produtos registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto AGNE sintético", { exact: true }));
+  await admin.page.getByLabel("Arquivo PDF").setInputFiles(syntheticReport);
+  await visible(admin.page.getByText("Empresa no relatório: Empresa sintética", { exact: true }));
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmAgne.click();
+  await visible(admin.page.getByText("Relatório já registrado (idêntico).", { exact: true }));
+  pass("AGNE PDF worker preview, signed cost snapshot, explicit confirmation and idempotent retry");
+  await tab(admin.page, "Estoque AGNE").click();
+  const stockPdf = {
+    name: "synthetic-stock.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgneStockPdf(),
+  };
+  await admin.page.getByLabel("PDF de estoque").setInputFiles(stockPdf);
+  await visible(admin.page.getByText("1 produtos", { exact: false }).first());
+  const confirmStock = button(admin.page, "Confirmar importação de estoque");
+  assert.equal(await confirmStock.isDisabled(), true);
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmStock.click();
+  await visible(admin.page.getByText("1 produtos de estoque registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto estoque sintético", { exact: true }));
+  await visible(
+    admin.page.getByText("1 de 1 códigos encontrados · 0 sem correspondência.", { exact: true }),
+  );
+  await admin.page.getByLabel("Filtro de saldo").selectOption("negative");
+  await visible(admin.page.getByText("Produto estoque sintético", { exact: true }));
+  await admin.page.getByLabel("PDF de estoque").setInputFiles(stockPdf);
+  await visible(confirmStock);
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmStock.click();
+  await visible(
+    admin.page.getByText("Relatório de estoque já registrado (idêntico).", { exact: true }),
+  );
+  pass("AGNE stock PDF actual browser path, signed balance, catalog coverage and idempotent retry");
+  await tab(admin.page, "Vendas AGNE").click();
+  const salesFile = {
+    name: "synthetic-sales.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: syntheticAgneSalesXlsx(),
+  };
+  await admin.page.getByLabel("XLSX de vendas").setInputFiles(salesFile);
+  const confirmSales = button(admin.page, "Confirmar importação de vendas");
+  await visible(confirmSales);
+  assert.ok(await confirmSales.isDisabled());
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmSales.click();
+  await visible(admin.page.getByText("1 produtos de vendas registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto vendas sintético", { exact: true }));
+  await visible(
+    admin.page.getByText("1 códigos encontrados no catálogo · 0 ausentes.", { exact: true }),
+  );
+  await visible(
+    admin.page.getByText(
+      "1 códigos de vendas encontrados no estoque · 0 ausentes · 1 com venda positiva e saldo não positivo.",
+      { exact: true },
+    ),
+  );
+  await admin.page.getByLabel("Filtro de vendas").selectOption("A");
+  await visible(admin.page.getByText("Produto vendas sintético", { exact: true }));
+  await admin.page.getByLabel("XLSX de vendas").setInputFiles(salesFile);
+  await visible(confirmSales);
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este relatório pertence/ }).check();
+  await confirmSales.click();
+  await visible(
+    admin.page.getByText("Relatório de vendas já registrado (idêntico).", { exact: true }),
+  );
+  pass(
+    "AGNE sales compressed XLSX upload, period totals, ABC, inventory and catalog links, duplicate protection",
+  );
+
+  await tab(admin.page, "Movimentação AGNE").click();
+  const movementPdf = {
+    name: "synthetic-movement.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgneMovementPdf(),
+  };
+  await admin.page.getByLabel("PDF Relação Movimento por Produto").setInputFiles(movementPdf);
+  const confirmMovement = button(admin.page, "Confirmar importação da movimentação");
+  await visible(confirmMovement);
+  assert.ok(await confirmMovement.isDisabled());
+  await admin.page
+    .getByRole("checkbox", { name: /Confirmo que este relatório é da empresa/ })
+    .check();
+  await confirmMovement.click();
+  await visible(admin.page.getByText("1 produtos registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto movimento sintético", { exact: true }));
+  await admin.page.getByLabel("PDF Relação Movimento por Produto").setInputFiles(movementPdf);
+  await visible(confirmMovement);
+  await admin.page
+    .getByRole("checkbox", { name: /Confirmo que este relatório é da empresa/ })
+    .check();
+  await confirmMovement.click();
+  await visible(admin.page.getByText("Relatório já registrado.", { exact: true }));
+  pass("AGNE movement actual browser PDF summary, explicit confirmation and idempotency");
+
+  await tab(admin.page, "Posição histórica").click();
+  const positionPdf = {
+    name: "synthetic-position.pdf",
+    mimeType: "application/pdf",
+    buffer: syntheticAgnePositionPdf(cnpj("987654320001")),
+  };
+  await admin.page.getByLabel("PDF de posição de estoque").setInputFiles(positionPdf);
+  const confirmPosition = button(admin.page, "Confirmar importação da posição");
+  await visible(confirmPosition);
+  assert.ok(await confirmPosition.isDisabled());
+  await admin.page.getByRole("checkbox", { name: /Confirmo registrar como evidência/ }).check();
+  await confirmPosition.click();
+  await visible(admin.page.getByText("1 produtos da posição registrados.", { exact: true }));
+  await visible(admin.page.getByText("Produto posição sintético", { exact: false }));
+  await admin.page.getByLabel("Movimentação compatível").selectOption({ index: 1 });
+  await admin.page.getByRole("checkbox", { name: /Confirmo que o escopo e as unidades/ }).check();
+  await visible(admin.page.getByText("1 produtos", { exact: true }));
+  await admin.page.getByLabel("PDF de posição de estoque").setInputFiles(positionPdf);
+  await visible(confirmPosition);
+  await admin.page.getByRole("checkbox", { name: /Confirmo registrar como evidência/ }).check();
+  await confirmPosition.click();
+  await visible(admin.page.getByText("Posição já registrada.", { exact: true }));
+  pass("Historical AGNE PDF preview, opening boundary comparison and idempotency");
+
+  const now = new Date();
+  const period = now.toISOString().slice(0, 7);
+  const keyPrefix =
+    "43" +
+    period.slice(2, 4) +
+    period.slice(5, 7) +
+    cnpj("112223330001") +
+    "55001000000001112345678";
+  const remainder =
+    [...keyPrefix]
+      .reverse()
+      .reduce((sum, d, i) => sum + (d.charCodeAt(0) - 48) * (2 + (i % 8)), 0) % 11;
+  const accessKey = keyPrefix + (remainder < 2 ? 0 : 11 - remainder);
+  const xml =
+    '<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe><infNFe Id="NFe' +
+    accessKey +
+    '" versao="4.00">' +
+    "<ide><cUF>43</cUF><cNF>12345678</cNF><mod>55</mod><serie>1</serie><nNF>1</nNF><dhEmi>" +
+    period +
+    "-01T10:00:00-03:00</dhEmi><tpNF>1</tpNF><tpEmis>1</tpEmis><cDV>" +
+    accessKey.at(-1) +
+    "</cDV><tpAmb>1</tpAmb></ide>" +
+    "<emit><CNPJ>" +
+    cnpj("112223330001") +
+    "</CNPJ><xNome>Fornecedor fiscal sintético</xNome><CRT>1</CRT></emit><dest><CNPJ>" +
+    cnpj("987654320001") +
+    "</CNPJ></dest>" +
+    '<det nItem="1"><prod><cProd>F-1</cProd><xProd>Item XML sintético</xProd><NCM>25232910</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>10.1500000000</vUnCom><vProd>20.30</vProd></prod><imposto><ICMS><ICMSSN101><orig>0</orig><CSOSN>101</CSOSN><pCredSN>2.5000</pCredSN><vCredICMSSN>1.25</vCredICMSSN></ICMSSN101></ICMS><IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib><gIBSCBS><vBC>20.30</vBC><vIBS>0.02</vIBS><gCBS><vCBS>0.18</vCBS></gCBS></gIBSCBS></IBSCBS></imposto></det>' +
+    "<total><ICMSTot><vProd>20.30</vProd><vNF>20.30</vNF><vICMS>0.10</vICMS><vPIS>0.00</vPIS></ICMSTot><IBSCBSTot><gIBS><vIBS>0.02</vIBS></gIBS><gCBS><vCBS>0.18</vCBS></gCBS></IBSCBSTot></total></infNFe></NFe><protNFe><infProt><tpAmb>1</tpAmb><chNFe>" +
+    accessKey +
+    "</chNFe><nProt>123456789012345</nProt><cStat>100</cStat></infProt></protNFe></nfeProc>";
+  await admin.page.getByRole("link", { name: "Documentos Fiscais", exact: true }).click();
+  await admin.page.getByLabel("Competência de emissão").fill(period);
+  await button(admin.page, "Importar XML").click();
+  fiscalDialog = admin.page.getByRole("dialog");
+  await fiscalDialog.getByLabel("Arquivos XML").setInputFiles([
+    { name: "fixture.xml", mimeType: "text/xml", buffer: Buffer.from(xml) },
+    { name: "same.xml", mimeType: "text/xml", buffer: Buffer.from(xml) },
+    {
+      name: "wrong-tenant.xml",
+      mimeType: "text/xml",
+      buffer: Buffer.from(
+        xml.replace("<dest><CNPJ>" + cnpj("987654320001"), "<dest><CNPJ>" + cnpj("876543210001")),
+      ),
+    },
+  ]);
+  await button(fiscalDialog, "Importar arquivos").click();
+  await visible(fiscalDialog.getByText("Importada", { exact: true }));
+  await visible(fiscalDialog.getByText("Já importada (idêntica)", { exact: true }));
+  await visible(fiscalDialog.getByText(/destinatário não pertence à empresa/));
+  await button(fiscalDialog, "Fechar").click();
+  await hidden(fiscalDialog);
+  await button(admin.page, "Ver NF-e 1").click();
+  await visible(
+    admin.page
+      .getByRole("dialog")
+      .getByText(
+        "2 cadastros com o mesmo CNPJ do emitente. Correspondência ambígua, revise antes de vincular.",
+        { exact: true },
+      ),
+  );
+  const itemCell = admin.page.getByRole("dialog").getByRole("cell", { name: /Item XML sintético/ });
+  await visible(itemCell.getByText("Item XML sintético", { exact: true }));
+  await visible(itemCell.getByText("F-1", { exact: true }));
+  const snCell = admin.page.getByRole("dialog").getByRole("cell", { name: /R\$ 1,25/ });
+  await visible(snCell.getByText("R$ 1,25", { exact: true }));
+  await visible(snCell.getByText("2,5%", { exact: true }));
+  await admin.page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await admin.page.getByRole("link", { name: "Inteligência Tributária", exact: true }).click();
+  await admin.page.getByLabel("Competência de emissão").fill(period);
+  await visible(admin.page.getByText("R$ 20,30", { exact: true }));
+  await visible(admin.page.getByText("R$ 0,10", { exact: true }));
+  await visible(admin.page.getByText("R$ 1,25", { exact: true }));
+  await visible(admin.page.getByText("R$ 0,00", { exact: true }));
+  const [fiscalRows] =
+    await db`select count(*)::integer as n from public.fiscal_documents where company_id=${companyA}`;
+  assert.equal(fiscalRows.n, 1);
+  await admin.page.screenshot({ path: join(resultsDir, "fiscal-evidence.png") });
+  pass(
+    "P1 real XML import, duplicate and mismatched tenant rejection, item detail and exact declared tax evidence",
+  );
+
+  // The issued synthetic document has the selected tenant as emitter and a CPF recipient.
+  const issuedPrefix = keyPrefix
+    .replace(cnpj("112223330001"), cnpj("987654320001"))
+    .replace("55001000000001", "55001000000002");
+  const issuedRemainder =
+    [...issuedPrefix]
+      .reverse()
+      .reduce((sum, d, i) => sum + (d.charCodeAt(0) - 48) * (2 + (i % 8)), 0) % 11;
+  const issuedKey = issuedPrefix + (issuedRemainder < 2 ? 0 : 11 - issuedRemainder);
+  const issuedXml = xml
+    .replaceAll(accessKey, issuedKey)
+    .replace("<nNF>1</nNF>", "<nNF>2</nNF>")
+    .replace("<cProd>F-1</cProd>", "<cProd>00123</cProd>")
+    .replace("<cDV>" + accessKey.at(-1), "<cDV>" + issuedKey.at(-1))
+    .replace("<emit><CNPJ>" + cnpj("112223330001"), "<emit><CNPJ>" + cnpj("987654320001"))
+    .replace("<dest><CNPJ>" + cnpj("987654320001") + "</CNPJ>", "<dest><CPF>52998224725</CPF>")
+    .replace("<vNF>20.30</vNF>", "<vNF>31.25</vNF>")
+    .replace("<vCredICMSSN>1.25</vCredICMSSN>", "<vCredICMSSN>0.00</vCredICMSSN>");
+  await admin.page.getByRole("link", { name: "Documentos Fiscais", exact: true }).click();
+  await admin.page.getByLabel("Tipo de NF-e").selectOption("issued");
+  await admin.page.getByLabel("Competência de emissão").fill(period);
+  await button(admin.page, "Importar XML").click();
+  fiscalDialog = admin.page.getByRole("dialog");
+  await fiscalDialog.getByLabel("Arquivos XML").setInputFiles([
+    { name: "issued.xml", mimeType: "text/xml", buffer: Buffer.from(issuedXml) },
+    { name: "received-as-issued.xml", mimeType: "text/xml", buffer: Buffer.from(xml) },
+  ]);
+  await button(fiscalDialog, "Importar arquivos").click();
+  await visible(fiscalDialog.getByText("Importada", { exact: true }));
+  await visible(fiscalDialog.getByText(/emitente não pertence à empresa/));
+  await button(fiscalDialog, "Fechar").click();
+  await hidden(fiscalDialog);
+  await button(admin.page, "Ver NF-e 2").click();
+  await visible(admin.page.getByRole("dialog").getByText(/Pessoa física \(CPF protegido\)/));
+  await visible(
+    admin.page
+      .getByRole("dialog")
+      .getByText("1 de 1 itens localizados pelo código interno; 1 com diferença de NCM ou CEST.", {
+        exact: true,
+      }),
+  );
+  assert.equal(
+    await admin.page.getByRole("dialog").getByText("52998224725", { exact: false }).count(),
+    0,
+  );
+  await admin.page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await admin.page.getByRole("link", { name: "Inteligência Tributária", exact: true }).click();
+  await admin.page.getByLabel("Tipo de NF-e").selectOption("issued");
+  await admin.page.getByLabel("Competência de emissão").fill(period);
+  await visible(admin.page.getByText("R$ 31,25", { exact: true }));
+  await admin.page.getByLabel("Tipo de NF-e").selectOption("received");
+  await visible(admin.page.getByText("R$ 20,30", { exact: true }));
+  pass(
+    "issued NF-e validates emitter, protects CPF and separates tax evidence from received documents",
+  );
+
+  await admin.page.getByRole("link", { name: "Produtos", exact: true }).click();
+  await tab(admin.page, "Posição histórica").click();
+  await button(admin.page, "Consultar XMLs").click();
+  await admin.page.getByLabel("CNPJ do fornecedor", { exact: true }).fill(cnpj("112223330001"));
+  await admin.page.getByLabel("Código no XML (cProd)").fill("F-1");
+  await admin.page.getByLabel("CFOP do item no XML").fill("5102");
+  await admin.page.getByLabel("Início", { exact: true }).fill(period + "-01");
+  await admin.page.getByLabel("Fim", { exact: true }).fill(period + "-01");
+  await admin.page.getByRole("checkbox", { name: /Confirmo que este código e unidade/ }).check();
+  await admin.page.getByRole("button", { name: "Consultar XMLs", exact: true }).first().click();
+  await visible(admin.page.getByText("R$ 10,15", { exact: true }));
+  await visible(admin.page.getByText("R$ 20,30", { exact: true }));
+  pass(
+    "Position XML evidence uses explicit supplier code, CFOP and unit without automatic mapping",
+  );
+
+  await admin.page
+    .getByLabel("Linha de evidência (uma por NCM observado)")
+    .selectOption({ index: 1 });
+  await admin.page
+    .getByLabel("Justificativa da equivalência")
+    .fill("Identidade e embalagem sintéticas conferidas");
+  await admin.page.getByRole("checkbox", { name: /Confirmo a identidade e embalagem/ }).check();
+  await button(admin.page, "Registrar vínculo").click();
+  await visible(admin.page.getByText("Vínculo revisado registrado.", { exact: true }));
+  await visible(admin.page.getByText("Revisado", { exact: true }));
+  await admin.page.getByLabel("Início do histórico").fill(period + "-01");
+  await admin.page.getByLabel("Fim do histórico").fill(period + "-01");
+  await button(admin.page, "Comparar histórico").click();
+  await visible(admin.page.getByText("R$ 10,1500", { exact: true }));
+  await visible(admin.page.getByText("vigência integral", { exact: false }));
+  await button(admin.page, "Revogar vínculo").click();
+  await admin.page.getByLabel("Motivo da revogação").fill("Revisão sintética do fornecedor");
+  await button(admin.page, "Confirmar revogação").click();
+  await visible(admin.page.getByText("Vínculo revogado. Histórico preservado.", { exact: true }));
+  await visible(admin.page.getByText("Revogado", { exact: true }));
+  await visible(admin.page.getByText("Nenhum vínculo vigente para o intervalo.", { exact: true }));
+  pass("Reviewed supplier link from XML line, weighted SKU history and audited revocation");
+
+  await admin.page.getByRole("link", { name: "Inteligência Tributária", exact: true }).click();
+  await tab(admin.page, "Fornecedores e IBS/CBS").click();
+  await admin.page.getByLabel("Competência do fornecedor").fill(period);
+  await visible(admin.page.getByText("Fornecedor fiscal sintético", { exact: true }));
+  await visible(admin.page.getByText("R$ 0,02", { exact: true }));
+  await visible(admin.page.getByText("R$ 0,18", { exact: true }));
+  await admin.page.getByLabel("CNPJ para filtrar").fill(cnpj("876543210001"));
+  await button(admin.page, "Filtrar fornecedores").click();
+  await visible(admin.page.getByText(/Nenhum fornecedor com NF-e elegível/));
+  pass("RTC supplier documentary coverage and exact CNPJ filter");
+
+  await admin.page.getByRole("link", { name: "Simulador de Compras", exact: true }).click();
+  await admin.page.getByLabel("Data prevista da operação").fill("2027-03-01");
+  await admin.page.getByLabel("Produto / SKU AGNE").fill("SYN");
+  await admin.page.getByLabel("Lote e unidade (iguais)").fill("100 UN");
+  await admin.page
+    .getByLabel("Fornecedor 1 (nome / CNPJ)", { exact: true })
+    .fill("Cotação regular");
+  await admin.page
+    .getByLabel("Fornecedor 2 (nome / CNPJ)", { exact: true })
+    .fill("Cotação Simples");
+  for (const [idx, regime, total, ibs, cbs] of [
+    [0, "regular", "1100", "10", "100"],
+    [1, "simples_das", "1030", "2", "18"],
+  ]) {
+    await admin.page
+      .getByLabel("Regime IBS/CBS informado pelo fornecedor")
+      .nth(idx)
+      .selectOption(regime);
+    await admin.page
+      .getByLabel("Total a pagar ao fornecedor (R$)", { exact: true })
+      .nth(idx)
+      .fill(total);
+    await admin.page
+      .getByLabel("IBS estimado para crédito (R$)", { exact: true })
+      .nth(idx)
+      .fill(ibs);
+    await admin.page
+      .getByLabel("CBS estimada para crédito (R$)", { exact: true })
+      .nth(idx)
+      .fill(cbs);
+    await admin.page
+      .getByLabel("Outros créditos estimados (R$)", { exact: true })
+      .nth(idx)
+      .fill("0");
+    await admin.page
+      .getByRole("checkbox", { name: /Confirmo que os valores são estimativas/ })
+      .nth(idx)
+      .check();
+  }
+  await admin.page.getByRole("checkbox", { name: /Considerar cenário com adquirente/ }).check();
+  await admin.page.getByRole("checkbox", { name: /Confirmo que todas as cotações/ }).check();
+  await visible(admin.page.getByText("Menor desembolso: Cotação Simples", { exact: true }));
+  await visible(
+    admin.page.getByText("Menor custo líquido no cenário: Cotação regular", { exact: true }),
+  );
+  await admin.page.getByLabel("Data prevista da operação").fill("2027-02-28");
+  for (let i = 0; i < 2; i++)
+    await admin.page
+      .getByRole("checkbox", { name: /Confirmo que os valores são estimativas/ })
+      .nth(i)
+      .check();
+  await visible(
+    admin.page.getByText("Menor custo líquido no cenário: Cotação Simples", { exact: true }),
+  );
+  pass("RTC purchase simulations exact cash versus conditional net and transition block");
+
   await settings(admin.page);
   await visible(heading(admin.page, "Cadastro da empresa"));
   await admin.page.getByLabel("Cidade", { exact: true }).fill("Cidade de homologação");
@@ -372,10 +806,11 @@ try {
   await member.page.goto(app + "/modulos/conciliacao");
   await visible(member.page.getByText("Seu perfil não acessa este módulo", { exact: true }));
   await member.page.goto(app + "/modulos/fornecedores");
-  await visible(member.page.getByText("Módulo planejado para as próximas fases", { exact: true }));
-  pass(
-    "read-only company settings, restricted direct module URL and no simulated module functionality",
-  );
+  await visible(heading(member.page, "Fornecedores"));
+  await visible(button(member.page, "Novo fornecedor"));
+  await member.page.goto(app + "/modulos/documentos-fiscais");
+  await visible(member.page.getByText("Seu perfil não acessa este módulo", { exact: true }));
+  pass("read-only company settings, restricted direct fiscal URL and purchasing catalog access");
 
   await member.page.goto(app + "/dashboard");
   await visible(heading(member.page, "Dashboard Executivo"));
