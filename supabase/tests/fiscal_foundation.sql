@@ -361,8 +361,48 @@ insert into results select 'position tenant isolation',(select count(*) from pub
 select pg_temp.expect_state('RTC foreign supplier summary denied',$q$select public.fiscal_supplier_rtc_summary('32000000-0000-4000-8000-000000000001','2026-12-01',null,0)$q$,'42501');
 select pg_temp.expect_state('position foreign comparison denied',$q$select public.agne_position_movement_review('32000000-0000-4000-8000-000000000001',null,null)$q$,'42501');
 select pg_temp.expect_state('position foreign XML evidence denied',$q$select public.agne_position_invoice_evidence('32000000-0000-4000-8000-000000000001',null,'001','11222333000181','SKU-F','5102','2026-01-01','2026-12-31')$q$,'42501');
+
+-- Reviewed supplier mappings. The source line and identity are database-derived,
+-- not injected by the client. Two suppliers use the same internal SKU.
+reset role;
+set local role service_role;
+insert into results select 'second supplier fixture',(public.import_fiscal_nfe('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001','<second-supplier/>',jsonb_set(jsonb_set(data || '{"access_key":"43261298765432000198550010000000041123456780","number":"4","direction":"received","recipient_kind":"CNPJ","operation_type":"1","issuer_cnpj":"98765432000198","issuer_name":"Another synthetic supplier","issuer_crt":"3","invoice_total":"18.00","product_total":"18.00"}'::jsonb,'{items,0,unit_price}','"9.00"'),'{items,0,product_total}','"18.00"')))->>'outcome'='imported' from payload;
+insert into results select 'reviewed supplier link created',(public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001',(select id from public.fiscal_documents where number='3'),1,'2026-01-01','2026-12-31','Synthetic reviewed identity'))->>'outcome'='created';
+insert into results select 'reviewed supplier link exact retry',(public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001',(select id from public.fiscal_documents where number='3'),1,'2026-01-01','2026-12-31','Synthetic reviewed identity'))->>'outcome'='duplicate';
+select pg_temp.expect_state('supplier SKU conflict rejected',$q$select public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'002',(select id from public.fiscal_documents where number='3'),1,'2026-12-01','2026-12-31','Different item identity')$q$,'23505');
+select pg_temp.expect_state('supplier duplicate overlapping variant rejected',$q$select public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001',(select id from public.fiscal_documents where number='3'),1,'2026-12-01','2026-12-31','Different validity')$q$,'23505');
+select pg_temp.expect_state('supplier legacy evidence rejected',$q$select public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001',(select id from public.fiscal_documents where number='1'),1,'2026-01-01','2026-12-31','Legacy evidence')$q$,'22023');
+select pg_temp.expect_state('supplier issued evidence rejected',$q$select public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001',(select id from public.fiscal_documents where number='2'),1,'2026-01-01','2026-12-31','Wrong document direction')$q$,'22023');
+select pg_temp.expect_state('supplier evidence outside dates rejected',$q$select public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001',(select id from public.fiscal_documents where number='3'),1,'2026-01-01','2026-11-30','Outside scope')$q$,'22023');
+select pg_temp.expect_state('supplier reviewer other tenant rejected',$q$select public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000003',null,'001',null,1,'2026-01-01','2026-12-31','Other company')$q$,'42501');
+select pg_temp.expect_state('supplier branch reviewer denied',$q$select public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000004',null,'001',null,1,'2026-01-01','2026-12-31','Branch review')$q$,'42501');
+insert into results select 'second supplier link created',(public.review_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001',(select id from public.fiscal_documents where number='4'),1,'2026-12-01','2026-12-31','Second supplier review'))->>'outcome'='created';
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into results select 'supplier candidates exact NCM and source data',jsonb_array_length(s)=1 and s->0->>'ncm'='25232910' and s->0->>'supplier_code'='SKU-F'
+ from (select public.supplier_product_link_candidates('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001','11222333000181','SKU-F','5102','2026-01-01','2026-12-31') s) q;
+insert into results select 'supplier history gross order, missing credit, separate IBS/CBS, partial window',s->>'phase'='test' and jsonb_array_length(s->'rows')=2 and (s->'rows'->0->>'gross_unit')::numeric=9.00 and s->'rows'->0->>'ibs' is null and (s->'rows'->0->>'all_links_cover_period')::boolean=false and (s->'rows'->1->>'gross_unit')::numeric=10.15 and (s->'rows'->1->>'ibs')::numeric=0.02 and (s->'rows'->1->>'cbs')::numeric=0.18 and (s->'rows'->1->>'items')::int=1
+ from (select public.supplier_product_history('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001','2026-01-01','2026-12-31') s) q;
+select pg_temp.expect_state('supplier history must not cross phase',$q$select public.supplier_product_history('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001','2027-02-28','2027-03-01')$q$,'22023');
+select pg_temp.expect_state('supplier browser cannot mutate',$q$update public.fiscal_supplier_product_links set review_note='changed'$q$,'42501');
+select pg_temp.expect_state('supplier browser cannot use service RPC',$q$select public.review_supplier_product_link(null,null,null,null,null,null,null,null,null)$q$,'42501');
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+insert into results select 'supplier link tenant isolation',(select count(*) from public.fiscal_supplier_product_links)=0;
+select pg_temp.expect_state('supplier history foreign denied',$q$select public.supplier_product_history('32000000-0000-4000-8000-000000000001',null,'001','2026-01-01','2026-12-31')$q$,'42501');
+reset role;
+set local role service_role;
+insert into results select 'supplier revocation',(public.revoke_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_supplier_product_links where issuer_cnpj='98765432000198'),'Synthetic correction'))->>'outcome'='revoked';
+insert into results select 'supplier revocation retry',(public.revoke_supplier_product_link('32000000-0000-4000-8000-000000000001','31000000-0000-4000-8000-000000000001',(select id from public.fiscal_supplier_product_links where issuer_cnpj='98765432000198'),'Synthetic correction'))->>'outcome'='duplicate';
+reset role;
+insert into results select 'supplier audit immutable history',(select count(*) from public.fiscal_supplier_product_links)=2 and (select count(*) from public.audit_logs where entity='fiscal_supplier_product_links')=3;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"31000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into results select 'supplier revoked excluded without deleting evidence',jsonb_array_length(s->'rows')=1 and (s->'rows'->0->>'gross_unit')::numeric=10.15
+ from (select public.supplier_product_history('32000000-0000-4000-8000-000000000001',(select id from public.fiscal_erp_position_imports),'001','2026-01-01','2026-12-31') s) q;
 reset role;
 set local role anon;
+select pg_temp.expect_state('supplier anonymous table denied',$q$select * from public.fiscal_supplier_product_links$q$,'42501');
 select pg_temp.expect_state('RTC anonymous summary denied',$q$select public.fiscal_supplier_rtc_summary(null,null,null,null)$q$,'42501');
 select pg_temp.expect_state('position anonymous denied',$q$select * from public.fiscal_erp_position_rows$q$,'42501');
 reset role;

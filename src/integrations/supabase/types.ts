@@ -91,6 +91,31 @@ type AgneImportRow = {
   imported_by: string;
   imported_at: string;
 };
+type SupplierLinkRow = {
+  position_description: string;
+  position_date: string;
+  id: string;
+  company_id: string;
+  position_id: string;
+  sku: string;
+  unit: string;
+  issuer_cnpj: string;
+  issuer_name: string;
+  supplier_code: string;
+  ncm: string;
+  cfop: string;
+  evidence_document_id: string;
+  evidence_line: number;
+  evidence_date: string;
+  valid_from: string;
+  valid_until: string;
+  review_note: string;
+  reviewed_by: string;
+  reviewed_at: string;
+  revoked_by: string | null;
+  revoked_at: string | null;
+  revoke_note: string | null;
+};
 type AgnePositionImportRow = {
   id: string;
   company_id: string;
@@ -286,6 +311,12 @@ export type Database = {
     Tables: {
       fiscal_suppliers: FiscalCatalogTable<FiscalSupplierRow>;
       fiscal_products: FiscalCatalogTable<FiscalProductRow>;
+      fiscal_supplier_product_links: {
+        Row: SupplierLinkRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       fiscal_erp_position_imports: {
         Row: AgnePositionImportRow;
         Insert: never;
@@ -624,6 +655,47 @@ export type Database = {
           _page_count: number;
           _summary: Json;
           _rows: Json;
+        };
+        Returns: Json;
+      };
+      review_supplier_product_link: {
+        Args: {
+          _company_id: string;
+          _actor_id: string;
+          _position_id: string;
+          _sku: string;
+          _document_id: string;
+          _line: number;
+          _valid_from: string;
+          _valid_until: string;
+          _note: string;
+        };
+        Returns: Json;
+      };
+      revoke_supplier_product_link: {
+        Args: { _company_id: string; _actor_id: string; _id: string; _note: string };
+        Returns: Json;
+      };
+      supplier_product_link_candidates: {
+        Args: {
+          _company_id: string;
+          _position_id: string;
+          _sku: string;
+          _issuer_cnpj: string;
+          _supplier_code: string;
+          _cfop: string;
+          _start: string;
+          _end: string;
+        };
+        Returns: Json;
+      };
+      supplier_product_history: {
+        Args: {
+          _company_id: string;
+          _position_id: string;
+          _sku: string;
+          _start: string;
+          _end: string;
         };
         Returns: Json;
       };

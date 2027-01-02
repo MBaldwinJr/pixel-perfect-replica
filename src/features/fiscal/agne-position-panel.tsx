@@ -371,6 +371,7 @@ export function AgnePositionPanel({
               positionId={current.id}
               positionDate={current.position_date}
               product={evidence}
+              canReview={canImport}
               close={() => setEvidence(null)}
             />
           )}

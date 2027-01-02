@@ -666,6 +666,29 @@ try {
     "Position XML evidence uses explicit supplier code, CFOP and unit without automatic mapping",
   );
 
+  await admin.page
+    .getByLabel("Linha de evidência (uma por NCM observado)")
+    .selectOption({ index: 1 });
+  await admin.page
+    .getByLabel("Justificativa da equivalência")
+    .fill("Identidade e embalagem sintéticas conferidas");
+  await admin.page.getByRole("checkbox", { name: /Confirmo a identidade e embalagem/ }).check();
+  await button(admin.page, "Registrar vínculo").click();
+  await visible(admin.page.getByText("Vínculo revisado registrado.", { exact: true }));
+  await visible(admin.page.getByText("Revisado", { exact: true }));
+  await admin.page.getByLabel("Início do histórico").fill(period + "-01");
+  await admin.page.getByLabel("Fim do histórico").fill(period + "-01");
+  await button(admin.page, "Comparar histórico").click();
+  await visible(admin.page.getByText("R$ 10,1500", { exact: true }));
+  await visible(admin.page.getByText("vigência integral", { exact: false }));
+  await button(admin.page, "Revogar vínculo").click();
+  await admin.page.getByLabel("Motivo da revogação").fill("Revisão sintética do fornecedor");
+  await button(admin.page, "Confirmar revogação").click();
+  await visible(admin.page.getByText("Vínculo revogado. Histórico preservado.", { exact: true }));
+  await visible(admin.page.getByText("Revogado", { exact: true }));
+  await visible(admin.page.getByText("Nenhum vínculo vigente para o intervalo.", { exact: true }));
+  pass("Reviewed supplier link from XML line, weighted SKU history and audited revocation");
+
   await admin.page.getByRole("link", { name: "Inteligência Tributária", exact: true }).click();
   await tab(admin.page, "Fornecedores e IBS/CBS").click();
   await admin.page.getByLabel("Competência do fornecedor").fill(period);

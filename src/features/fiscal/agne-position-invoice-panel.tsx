@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { usePositionInvoiceEvidence } from "./use-agne-position";
 import type { InvoiceEvidenceInput } from "./agne-position-service";
 import { FiscalError } from "./fiscal-ui";
+import { SupplierLinksPanel } from "./supplier-links-panel";
 
 const isoDayAfter = (s: string) =>
   new Date(Date.parse(s + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
@@ -19,12 +20,14 @@ export function PositionInvoiceEvidencePanel({
   positionId,
   positionDate,
   product,
+  canReview,
   close,
 }: {
   companyId: string;
   positionId: string;
   positionDate: string;
   product: { sku: string; description: string; unit: string; unit_value: number };
+  canReview: boolean;
   close: () => void;
 }) {
   const [issuer, setIssuer] = useState(""),
@@ -221,6 +224,16 @@ export function PositionInvoiceEvidencePanel({
             </p>
           </>
         ))}
+      <SupplierLinksPanel
+        companyId={companyId}
+        positionId={positionId}
+        positionDate={positionDate}
+        sku={product.sku}
+        unit={product.unit}
+        description={product.description}
+        canReview={canReview}
+        input={input && result.isSuccess && result.data.lines > 0 ? input : null}
+      />
     </section>
   );
 }
